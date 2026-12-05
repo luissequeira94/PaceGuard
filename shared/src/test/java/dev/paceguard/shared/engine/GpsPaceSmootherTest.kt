@@ -79,4 +79,63 @@ class GpsPaceSmootherTest {
         )
         assertNull(stationary.smoothedPaceSecPerKm)
     }
+
+    @Test
+    fun `reanchors after 3 consecutive consistent fixes following stale initial anchor`() {
+        val smoother = GpsPaceSmoother()
+        // Initial stale anchor ~1.1km away
+        smoother.onFix(GpsFix(baseLat, baseLon, accuracyMeters = 8f, timestampMs = 0L))
+
+        val jumpedLat = baseLat + 0.01 // ~1.1km jump
+        val stepLat = 0.000027 // ~3.0 m/s
+        // First 2 fixes at true location look like spikes from stale anchor
+        val spike1 = smoother.onFix(GpsFix(jumpedLat, baseLon, accuracyMeters = 5f, timestampMs = 1_000L))
+        val spike2 = smoother.onFix(GpsFix(jumpedLat + stepLat, baseLon, accuracyMeters = 5f, timestampMs = 2_000L))
+        assertEquals(0.0, spike1.cumulativeDistanceMeters, 0.001)
+        assertEquals(0.0, spike2.cumulativeDistanceMeters, 0.001)
+
+        // 3rd consistent fix at true location re-anchors without adding the 1.1km jump
+        val reanchored = smoother.onFix(GpsFix(jumpedLat + 2 * stepLat, baseLon, accuracyMeters = 5f, timestampMs = 3_000L))
+        assertEquals(0.0, reanchored.cumulativeDistanceMeters, 0.001)
+        assertEquals(2, reanchored.acceptedFixes)
+
+        // Subsequent fix accumulates distance cleanly (~3m)
+        val moving = smoother.onFix(GpsFix(jumpedLat + 3 * stepLat, baseLon, accuracyMeters = 5f, timestampMs = 4_000L))
+        assertTrue(moving.cumulativeDistanceMeters in 2.5..3.5)
+    }
+
+    @Test
+    fun `doppler speed provides immediate live pace and blends with haversine`() {
+        val smoother = GpsPaceSmoother()
+        val first = smoother.onFix(
+            GpsFix(baseLat, baseLon, accuracyMeters = 6f, timestampMs = 0L, speedMps = 3.33f)
+        )
+        assertNotNull(first.smoothedPaceSecPerKm)
+        assertTrue(first.smoothedPaceSecPerKm!! in 295..305)
+
+        val stepLat = 0.00003 // ~3.33 m/s
+        for (sec in 1..4) {
+            smoother.onFix(
+                GpsFix(baseLat + sec * stepLat, baseLon, accuracyMeters = 6f, timestampMs = sec * 1_000L, speedMps = 3.33f)
+            )
+        }
+        val snap = smoother.currentSnapshot(4_000L)
+        assertNotNull(snap.smoothedPaceSecPerKm)
+        assertTrue(snap.smoothedPaceSecPerKm!! in 295..310)
+    }
+
+    @Test
+    fun `clearAnchor preserves cumulative distance without post-pause teleport jump`() {
+        val smoother = GpsPaceSmoother()
+        val stepLat = 0.000027
+        smoother.onFix(GpsFix(baseLat, baseLon, accuracyMeters = 5f, timestampMs = 0L))
+        val beforePause = smoother.onFix(GpsFix(baseLat + stepLat, baseLon, accuracyMeters = 5f, timestampMs = 1_000L))
+        val distBeforePause = beforePause.cumulativeDistanceMeters
+        assertTrue(distBeforePause in 2.5..3.5)
+
+        smoother.clearAnchor()
+        // Resume 500m away after pausing/relocating
+        val resume = smoother.onFix(GpsFix(baseLat + 0.005, baseLon, accuracyMeters = 5f, timestampMs = 30_000L))
+        assertEquals(distBeforePause, resume.cumulativeDistanceMeters, 0.001)
+    }
 }

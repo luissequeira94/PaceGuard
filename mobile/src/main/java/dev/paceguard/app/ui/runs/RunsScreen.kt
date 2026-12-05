@@ -42,6 +42,7 @@ import dev.paceguard.app.ui.theme.StatusPill
 import dev.paceguard.app.ui.theme.TacticalOutlinedButton
 import dev.paceguard.app.ui.theme.TacticalPrimaryButton
 import dev.paceguard.shared.engine.RunningAnalyticsMath
+import dev.paceguard.shared.model.DistanceUnit
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -53,7 +54,9 @@ fun RunsScreen(
 ) {
     val context = LocalContext.current
     val runs by viewModel.runs.collectAsStateWithLifecycle()
+    val profile by viewModel.profile.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val lastHcSyncMs by viewModel.lastHcSyncMs.collectAsStateWithLifecycle()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = PermissionController.createRequestPermissionResultContract()
@@ -71,7 +74,7 @@ fun RunsScreen(
     ) {
         item {
             SectionHeader(
-                title = "HEALTH CONNECT HUB",
+                title = "PACEGUARD HUB",
                 trailing = {
                     StatusPill(
                         text = uiState.syncMessage,
@@ -112,29 +115,39 @@ fun RunsScreen(
                             .any { it !in uiState.grantedPermissions }
                         val writeMissing = HealthConnectManager.WRITE_PERMISSIONS
                             .any { it !in uiState.grantedPermissions }
+                        val bgReadMissing = HealthConnectManager.BACKGROUND_READ_PERMISSION !in uiState.grantedPermissions
 
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                text = if (!coreReadMissing && !writeMissing) {
-                                    "READ + WRITE ACTIVE"
-                                } else if (!coreReadMissing) {
-                                    "READ ACTIVE // WRITE OPTIONAL"
-                                } else {
-                                    "PERMISSIONS INCOMPLETE"
+                                text = when {
+                                    coreReadMissing -> "PERMISSIONS INCOMPLETE"
+                                    bgReadMissing -> "FOREGROUND ONLY // GRANT BACKGROUND SYNC"
+                                    !writeMissing -> "AUTO-SYNC EVERY 3H // READ + WRITE ACTIVE"
+                                    else -> "AUTO-SYNC EVERY 3H // READ ACTIVE"
                                 },
                                 style = PaceGuardType.MetricHeader.copy(
-                                    color = if (!coreReadMissing) PaceGuardColors.SignalLime else PaceGuardColors.Zone3
+                                    color = if (!coreReadMissing && !bgReadMissing) {
+                                        PaceGuardColors.SignalLime
+                                    } else {
+                                        PaceGuardColors.Zone3
+                                    }
                                 )
                             )
                             Spacer(modifier = Modifier.height(2.dp))
+                            val lastSyncSuffix = if (lastHcSyncMs > 0L) {
+                                val fmt = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault())
+                                " • LAST ${fmt.format(Date(lastHcSyncMs)).uppercase()}"
+                            } else {
+                                ""
+                            }
                             Text(
-                                text = "${uiState.grantedPermissions.size} / ${HealthConnectManager.ALL_REQUESTABLE_PERMISSIONS.size} SCOPES GRANTED",
+                                text = "${uiState.grantedPermissions.size} / ${HealthConnectManager.ALL_REQUESTABLE_PERMISSIONS.size} SCOPES GRANTED$lastSyncSuffix",
                                 style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary)
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             AdaptiveButtonPair(
                                 first = { btnMod ->
-                                    if (coreReadMissing || writeMissing) {
+                                    if (coreReadMissing || writeMissing || bgReadMissing) {
                                         TacticalOutlinedButton(
                                             text = "GRANT",
                                             onClick = {
@@ -194,6 +207,7 @@ fun RunsScreen(
                 RunFeedCard(
                     run = run,
                     slices = viewModel.decodeSlices(run.zoneSlicesJson),
+                    distanceUnit = profile.distanceUnit,
                     onClick = { onRunClick(run.id) }
                 )
             }
@@ -206,6 +220,7 @@ fun RunsScreen(
 private fun RunFeedCard(
     run: RunSessionEntity,
     slices: List<dev.paceguard.shared.engine.ZoneTimeSlice>,
+    distanceUnit: DistanceUnit,
     onClick: () -> Unit
 ) {
     val dateFmt = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault())
@@ -270,8 +285,8 @@ private fun RunFeedCard(
                 { cellMod ->
                     MetricCell(
                         label = "DISTANCE",
-                        value = "%.2f".format(run.distanceMeters / 1000.0),
-                        unit = "KM",
+                        value = RunningAnalyticsMath.formatDistance(run.distanceMeters, distanceUnit),
+                        unit = RunningAnalyticsMath.unitLabel(distanceUnit),
                         valueStyle = PaceGuardType.NumericCard,
                         modifier = cellMod
                     )
@@ -287,8 +302,8 @@ private fun RunFeedCard(
                 { cellMod ->
                     MetricCell(
                         label = "AVG PACE",
-                        value = RunningAnalyticsMath.formatPace(run.avgPaceSecPerKm),
-                        unit = "/KM",
+                        value = RunningAnalyticsMath.formatPace(run.avgPaceSecPerKm, distanceUnit),
+                        unit = RunningAnalyticsMath.paceUnitLabel(distanceUnit),
                         valueStyle = PaceGuardType.NumericCard,
                         modifier = cellMod
                     )

@@ -18,7 +18,10 @@ data class FootwearItem(
     val torsionalFeel: TorsionalFeel = TorsionalFeel.MODERATE,
     val initialKm: Double = 0.0,
     val loggedKm: Double = 0.0,
+    val maxKm: Double = 600.0,
     val isRetired: Boolean = false
 ) {
     val totalKm: Double get() = initialKm + loggedKm
+    val wearFraction: Float
+        get() = if (maxKm <= 0.0) 0f else (totalKm / maxKm).toFloat().coerceAtLeast(0f)
 }

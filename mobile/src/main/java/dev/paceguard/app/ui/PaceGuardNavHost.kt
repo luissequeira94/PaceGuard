@@ -17,6 +17,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -57,11 +58,26 @@ private enum class TopTab(
 }
 
 @Composable
-fun PaceGuardNavHost() {
+fun PaceGuardNavHost(
+    requestedTab: String? = null,
+    onRequestedTabConsumed: () -> Unit = {}
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val showBottomBar = TopTab.entries.any { it.route == currentRoute }
+
+    LaunchedEffect(requestedTab) {
+        val target = TopTab.entries.firstOrNull { it.route == requestedTab }
+        if (target != null) {
+            navController.navigate(target.route) {
+                popUpTo(TopTab.RUNS.route) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+            onRequestedTabConsumed()
+        }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),

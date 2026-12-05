@@ -14,16 +14,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.paceguard.app.ui.theme.AdaptiveButtonPair
@@ -45,6 +54,7 @@ import dev.paceguard.app.ui.theme.isLargeFontScale
 import dev.paceguard.shared.engine.RunningAnalyticsMath
 import dev.paceguard.shared.model.BlockTrigger
 import dev.paceguard.shared.model.BlockType
+import dev.paceguard.shared.model.DistanceUnit
 import dev.paceguard.shared.model.IntervalBlock
 import dev.paceguard.shared.model.PaceWindow
 import dev.paceguard.shared.model.RepeatGroup
@@ -58,6 +68,7 @@ fun WorkoutEditorScreen(
     viewModel: WorkoutsViewModel,
     onDone: () -> Unit
 ) {
+    val distanceUnit by viewModel.distanceUnit.collectAsState()
     var loadedPlan by remember { mutableStateOf<WorkoutPlan?>(null) }
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
@@ -186,6 +197,7 @@ fun WorkoutEditorScreen(
                 is IntervalBlock -> {
                     BlockEditorCard(
                         block = element,
+                        distanceUnit = distanceUnit,
                         canMoveUp = index > 0,
                         canMoveDown = index < elements.lastIndex,
                         onMoveUp = {
@@ -203,6 +215,7 @@ fun WorkoutEditorScreen(
                 is RepeatGroup -> {
                     RepeatGroupEditorCard(
                         group = element,
+                        distanceUnit = distanceUnit,
                         canMoveUp = index > 0,
                         canMoveDown = index < elements.lastIndex,
                         onMoveUp = {
@@ -226,6 +239,7 @@ fun WorkoutEditorScreen(
 @Composable
 private fun BlockEditorCard(
     block: IntervalBlock,
+    distanceUnit: DistanceUnit,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onMoveUp: () -> Unit,
@@ -248,12 +262,12 @@ private fun BlockEditorCard(
                     style = PaceGuardType.SectionHeader.copy(color = PaceGuardColors.SignalLime)
                 )
                 Text(
-                    text = describeTriggerAndTargets(block),
+                    text = describeTriggerAndTargets(block, distanceUnit),
                     style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary)
                 )
             }
-            if (canMoveUp) TacticalOutlinedButton(text = "UP", onClick = onMoveUp)
-            if (canMoveDown) TacticalOutlinedButton(text = "DN", onClick = onMoveDown)
+            if (canMoveUp) TacticalIconButton(Icons.Outlined.KeyboardArrowUp, "Move step up", onMoveUp)
+            if (canMoveDown) TacticalIconButton(Icons.Outlined.KeyboardArrowDown, "Move step down", onMoveDown)
             TacticalOutlinedButton(text = if (expanded) "HIDE" else "EDIT", onClick = { expanded = !expanded })
         }
 
@@ -308,17 +322,19 @@ private fun BlockEditorCard(
             Spacer(modifier = Modifier.height(8.dp))
             when (val trig = block.trigger) {
                 is BlockTrigger.DurationTrigger -> {
-                    var secText by remember(block.id, trig.durationSec) { mutableStateOf(trig.durationSec.toString()) }
+                    var durText by remember(block.id) {
+                        mutableStateOf(RunningAnalyticsMath.formatDuration(trig.durationSec.toLong()))
+                    }
                     OutlinedTextField(
-                        value = secText,
+                        value = durText,
                         onValueChange = { raw ->
-                            secText = raw.filter { it.isDigit() }
-                            secText.toIntOrNull()?.takeIf { it > 0 }?.let { s ->
+                            durText = raw.filter { it.isDigit() || it == ':' }
+                            RunningAnalyticsMath.parseMmSsToSeconds(durText)?.let { s ->
                                 onUpdate(block.copy(trigger = BlockTrigger.DurationTrigger(s)))
                             }
                         },
-                        label = { Text("DURATION (SECONDS — E.G. 180 = 3:00)", style = PaceGuardType.MetricHeader) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        label = { Text("DURATION (MM:SS — E.G. 03:00)", style = PaceGuardType.MetricHeader) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                         modifier = Modifier.fillMaxWidth(),
                         colors = editorFieldColors(),
                         singleLine = true
@@ -418,24 +434,40 @@ private fun BlockEditorCard(
             }
 
             Spacer(modifier = Modifier.height(8.dp))
-            var fastPace by remember(block.id) { mutableStateOf(block.paceWindow?.minSecPerKm?.toString() ?: "") }
-            var slowPace by remember(block.id) { mutableStateOf(block.paceWindow?.maxSecPerKm?.toString() ?: "") }
+            val paceUnitLbl = RunningAnalyticsMath.paceUnitLabel(distanceUnit)
+            var fastPace by remember(block.id, distanceUnit) {
+                mutableStateOf(
+                    block.paceWindow?.let { RunningAnalyticsMath.formatPace(it.minSecPerKm, distanceUnit) } ?: ""
+                )
+            }
+            var slowPace by remember(block.id, distanceUnit) {
+                mutableStateOf(
+                    block.paceWindow?.let { RunningAnalyticsMath.formatPace(it.maxSecPerKm, distanceUnit) } ?: ""
+                )
+            }
+            fun updatePaceWindowFromInputs() {
+                val fUnit = RunningAnalyticsMath.parseMmSsToSeconds(fastPace)
+                val sUnit = RunningAnalyticsMath.parseMmSsToSeconds(slowPace)
+                if (fUnit != null && sUnit != null) {
+                    val fKm = RunningAnalyticsMath.unitSecToSecPerKm(fUnit, distanceUnit)
+                    val sKm = RunningAnalyticsMath.unitSecToSecPerKm(sUnit, distanceUnit)
+                    if (fKm > 0 && sKm > 0 && fKm <= sKm) {
+                        onUpdate(block.copy(paceWindow = PaceWindow(fKm, sKm)))
+                    }
+                } else if (fastPace.isBlank() && slowPace.isBlank()) {
+                    onUpdate(block.copy(paceWindow = null))
+                }
+            }
             if (stackFields) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = fastPace,
                         onValueChange = { raw ->
-                            fastPace = raw.filter { it.isDigit() }
-                            val f = fastPace.toIntOrNull()
-                            val s = slowPace.toIntOrNull()
-                            if (f != null && s != null && f <= s) {
-                                onUpdate(block.copy(paceWindow = PaceWindow(f, s)))
-                            } else if (fastPace.isEmpty() && slowPace.isEmpty()) {
-                                onUpdate(block.copy(paceWindow = null))
-                            }
+                            fastPace = raw.filter { it.isDigit() || it == ':' }
+                            updatePaceWindowFromInputs()
                         },
-                        label = { Text("PACE MIN (S/KM)", style = PaceGuardType.MetricHeader) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        label = { Text("PACE MIN (MM:SS $paceUnitLbl)", style = PaceGuardType.MetricHeader) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                         modifier = Modifier.fillMaxWidth(),
                         colors = editorFieldColors(),
                         singleLine = true
@@ -443,17 +475,11 @@ private fun BlockEditorCard(
                     OutlinedTextField(
                         value = slowPace,
                         onValueChange = { raw ->
-                            slowPace = raw.filter { it.isDigit() }
-                            val f = fastPace.toIntOrNull()
-                            val s = slowPace.toIntOrNull()
-                            if (f != null && s != null && f <= s) {
-                                onUpdate(block.copy(paceWindow = PaceWindow(f, s)))
-                            } else if (fastPace.isEmpty() && slowPace.isEmpty()) {
-                                onUpdate(block.copy(paceWindow = null))
-                            }
+                            slowPace = raw.filter { it.isDigit() || it == ':' }
+                            updatePaceWindowFromInputs()
                         },
-                        label = { Text("PACE MAX (S/KM)", style = PaceGuardType.MetricHeader) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        label = { Text("PACE MAX (MM:SS $paceUnitLbl)", style = PaceGuardType.MetricHeader) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                         modifier = Modifier.fillMaxWidth(),
                         colors = editorFieldColors(),
                         singleLine = true
@@ -464,17 +490,11 @@ private fun BlockEditorCard(
                     OutlinedTextField(
                         value = fastPace,
                         onValueChange = { raw ->
-                            fastPace = raw.filter { it.isDigit() }
-                            val f = fastPace.toIntOrNull()
-                            val s = slowPace.toIntOrNull()
-                            if (f != null && s != null && f <= s) {
-                                onUpdate(block.copy(paceWindow = PaceWindow(f, s)))
-                            } else if (fastPace.isEmpty() && slowPace.isEmpty()) {
-                                onUpdate(block.copy(paceWindow = null))
-                            }
+                            fastPace = raw.filter { it.isDigit() || it == ':' }
+                            updatePaceWindowFromInputs()
                         },
-                        label = { Text("PACE MIN (S/KM)", style = PaceGuardType.MetricHeader) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        label = { Text("PACE MIN (MM:SS $paceUnitLbl)", style = PaceGuardType.MetricHeader) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                         modifier = Modifier.weight(1f),
                         colors = editorFieldColors(),
                         singleLine = true
@@ -482,17 +502,11 @@ private fun BlockEditorCard(
                     OutlinedTextField(
                         value = slowPace,
                         onValueChange = { raw ->
-                            slowPace = raw.filter { it.isDigit() }
-                            val f = fastPace.toIntOrNull()
-                            val s = slowPace.toIntOrNull()
-                            if (f != null && s != null && f <= s) {
-                                onUpdate(block.copy(paceWindow = PaceWindow(f, s)))
-                            } else if (fastPace.isEmpty() && slowPace.isEmpty()) {
-                                onUpdate(block.copy(paceWindow = null))
-                            }
+                            slowPace = raw.filter { it.isDigit() || it == ':' }
+                            updatePaceWindowFromInputs()
                         },
-                        label = { Text("PACE MAX (S/KM)", style = PaceGuardType.MetricHeader) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        label = { Text("PACE MAX (MM:SS $paceUnitLbl)", style = PaceGuardType.MetricHeader) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                         modifier = Modifier.weight(1f),
                         colors = editorFieldColors(),
                         singleLine = true
@@ -525,6 +539,7 @@ private fun BlockEditorCard(
 @Composable
 private fun RepeatGroupEditorCard(
     group: RepeatGroup,
+    distanceUnit: DistanceUnit,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onMoveUp: () -> Unit,
@@ -551,8 +566,8 @@ private fun RepeatGroupEditorCard(
                 onClick = { onUpdate(group.copy(repetitions = group.repetitions + 1)) }
             )
             Spacer(modifier = Modifier.weight(1f))
-            if (canMoveUp) TacticalOutlinedButton(text = "UP", onClick = onMoveUp)
-            if (canMoveDown) TacticalOutlinedButton(text = "DN", onClick = onMoveDown)
+            if (canMoveUp) TacticalIconButton(Icons.Outlined.KeyboardArrowUp, "Move group up", onMoveUp)
+            if (canMoveDown) TacticalIconButton(Icons.Outlined.KeyboardArrowDown, "Move group down", onMoveDown)
             TacticalOutlinedButton(text = "DEL", onClick = onDelete, contentColor = PaceGuardColors.Zone5)
         }
 
@@ -561,6 +576,7 @@ private fun RepeatGroupEditorCard(
             group.blocks.forEachIndexed { bIdx, inner ->
                 BlockEditorCard(
                     block = inner,
+                    distanceUnit = distanceUnit,
                     canMoveUp = bIdx > 0,
                     canMoveDown = bIdx < group.blocks.lastIndex,
                     onMoveUp = {
@@ -608,6 +624,28 @@ private fun RepeatGroupEditorCard(
 }
 
 @Composable
+private fun TacticalIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.sizeIn(minWidth = 40.dp, minHeight = 40.dp),
+        contentPadding = PaddingValues(8.dp),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, PaceGuardColors.HairlineBorder),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = PaceGuardColors.TextPrimary)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = PaceGuardColors.TextPrimary
+        )
+    }
+}
+
+@Composable
 private fun MiniChip(
     text: String,
     selected: Boolean,
@@ -637,7 +675,7 @@ private fun editorFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedTextColor = PaceGuardColors.TextPrimary
 )
 
-private fun describeTriggerAndTargets(block: IntervalBlock): String {
+private fun describeTriggerAndTargets(block: IntervalBlock, unit: DistanceUnit): String {
     val trig = when (val t = block.trigger) {
         is BlockTrigger.DurationTrigger -> RunningAnalyticsMath.formatDuration(t.durationSec.toLong())
         is BlockTrigger.DistanceTrigger -> "${t.distanceMeters.toInt()} M"
@@ -647,7 +685,7 @@ private fun describeTriggerAndTargets(block: IntervalBlock): String {
     block.targetZone?.let { parts += "Z$it" }
     block.hrCeilingBpm?.let { parts += "CAP $it BPM" }
     block.paceWindow?.let {
-        parts += "${RunningAnalyticsMath.formatPace(it.minSecPerKm)}-${RunningAnalyticsMath.formatPace(it.maxSecPerKm)} /KM"
+        parts += "${RunningAnalyticsMath.formatPace(it.minSecPerKm, unit)}-${RunningAnalyticsMath.formatPace(it.maxSecPerKm, unit)} ${RunningAnalyticsMath.paceUnitLabel(unit)}"
     }
     block.cadenceFloorSpm?.let { parts += "$it+ SPM" }
     return parts.joinToString("  |  ")

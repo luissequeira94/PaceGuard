@@ -1,5 +1,6 @@
 package dev.paceguard.shared.engine
 
+import dev.paceguard.shared.model.DistanceUnit
 import dev.paceguard.shared.model.HrSample
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,5 +58,21 @@ class RunningAnalyticsMathTest {
         assertEquals("--:--", RunningAnalyticsMath.formatPace(2500))
         assertEquals("05:05", RunningAnalyticsMath.formatDuration(305))
         assertEquals("1:01:05", RunningAnalyticsMath.formatDuration(3665))
+    }
+
+    @Test
+    fun `parseMmSsToSeconds and KM-MI conversions work accurately`() {
+        assertEquals(555, RunningAnalyticsMath.parseMmSsToSeconds("9:15"))
+        assertEquals(585, RunningAnalyticsMath.parseMmSsToSeconds("09:45"))
+        assertEquals(180, RunningAnalyticsMath.parseMmSsToSeconds("180"))
+        assertEquals(3665, RunningAnalyticsMath.parseMmSsToSeconds("1:01:05"))
+        assertNull(RunningAnalyticsMath.parseMmSsToSeconds("9:75"))
+        assertNull(RunningAnalyticsMath.parseMmSsToSeconds("0"))
+
+        assertEquals("5.00", RunningAnalyticsMath.formatDistance(5000.0, DistanceUnit.KM))
+        assertEquals("3.11", RunningAnalyticsMath.formatDistance(5000.0, DistanceUnit.MI))
+        assertEquals("05:00", RunningAnalyticsMath.formatPace(300, DistanceUnit.KM))
+        assertEquals("08:03", RunningAnalyticsMath.formatPace(300, DistanceUnit.MI))
+        assertEquals(300, RunningAnalyticsMath.unitSecToSecPerKm(483, DistanceUnit.MI))
     }
 }

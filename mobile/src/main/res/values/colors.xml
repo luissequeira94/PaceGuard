@@ -1,3 +1,10 @@
 <resources>
     <color name="pg_canvas">#0B0D10</color>
+    <color name="pg_surface_card">#13161C</color>
+    <color name="pg_elevated">#1B2028</color>
+    <color name="pg_border">#262C36</color>
+    <color name="pg_text_primary">#F3F5F7</color>
+    <color name="pg_text_secondary">#AAB3C0</color>
+    <color name="pg_signal_lime">#C4F82A</color>
+    <color name="pg_zone2">#22D3EE</color>
 </resources>

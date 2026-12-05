@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -32,13 +33,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.paceguard.app.data.prefs.ByokConfig
 import dev.paceguard.app.data.prefs.IntervalsIcuConfig
 import dev.paceguard.app.ui.theme.AdaptiveButtonPair
 import dev.paceguard.app.ui.theme.InstrumentCard
@@ -52,6 +53,7 @@ import dev.paceguard.app.ui.theme.TacticalPrimaryButton
 import dev.paceguard.app.ui.theme.ZoneBadge
 import dev.paceguard.shared.engine.RunningAnalyticsMath
 import dev.paceguard.shared.model.DataSourceTag
+import dev.paceguard.shared.model.DistanceUnit
 import dev.paceguard.shared.model.TorsionalFeel
 import dev.paceguard.shared.model.ZoneBound
 import java.text.SimpleDateFormat
@@ -59,6 +61,7 @@ import java.util.Date
 import java.util.Locale
 
 private val SYNC_WINDOW_OPTIONS = listOf(7, 14, 21, 30)
+private val SYNC_CADENCE_HOURS_OPTIONS = listOf(2, 3, 4, 6)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -67,11 +70,14 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
     val profile by viewModel.profile.collectAsStateWithLifecycle()
     val zones by viewModel.zones.collectAsStateWithLifecycle()
     val rules by viewModel.alertRules.collectAsStateWithLifecycle()
-    val byok by viewModel.byokConfig.collectAsStateWithLifecycle()
     val intervalsConfig by viewModel.intervalsConfig.collectAsStateWithLifecycle()
     val isSyncingIntervals by viewModel.isSyncingIntervals.collectAsStateWithLifecycle()
     val intervalsStatusMsg by viewModel.intervalsStatusMessage.collectAsStateWithLifecycle()
     val shoes by viewModel.footwear.collectAsStateWithLifecycle()
+
+    val unit = profile.distanceUnit
+    val unitLabel = RunningAnalyticsMath.unitLabel(unit)
+    val paceUnitLabel = RunningAnalyticsMath.paceUnitLabel(unit)
 
     var ageText by remember { mutableStateOf(profile.age.toString()) }
     var heightText by remember { mutableStateOf(profile.heightCm.toString()) }
@@ -84,9 +90,11 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
     var goalText by remember { mutableStateOf(profile.primaryGoal) }
     var footstrikeText by remember { mutableStateOf(profile.footstrikeNotes) }
     var injuryText by remember { mutableStateOf(profile.injuryNotes) }
+    var selectedUnit by remember { mutableStateOf(profile.distanceUnit) }
 
     var breachSecText by remember { mutableStateOf(rules.breachDurationSec.toString()) }
     var cooldownSecText by remember { mutableStateOf(rules.cooldownSec.toString()) }
+    var autoPauseEnabled by remember { mutableStateOf(rules.autoPauseEnabled) }
 
     LaunchedEffect(profile) {
         ageText = profile.age.toString()
@@ -100,18 +108,19 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
         goalText = profile.primaryGoal
         footstrikeText = profile.footstrikeNotes
         injuryText = profile.injuryNotes
+        selectedUnit = profile.distanceUnit
     }
 
     LaunchedEffect(rules) {
         breachSecText = rules.breachDurationSec.toString()
         cooldownSecText = rules.cooldownSec.toString()
+        autoPauseEnabled = rules.autoPauseEnabled
     }
 
     var showAthleteProfile by remember { mutableStateOf(false) }
     var showAddShoe by remember { mutableStateOf(false) }
     var showZoneEditor by remember { mutableStateOf(false) }
     var showIntervals by remember { mutableStateOf(false) }
-    var showByok by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -141,9 +150,16 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                     StatusPill(
                         text = "WT: ${profile.weightSource.name} // RHR: ${profile.restingHrSource.name}"
                     )
+                    StatusPill(
+                        text = "UNITS: $unitLabel",
+                        color = PaceGuardColors.SignalLime
+                    )
+                    if (rules.autoPauseEnabled) {
+                        StatusPill(text = "AUTO-PAUSE ON", color = PaceGuardColors.Zone2)
+                    }
                     profile.thresholdPaceSecPerKm?.let { tp ->
                         StatusPill(
-                            text = "THRESHOLD PACE: ${RunningAnalyticsMath.formatPace(tp)} /KM",
+                            text = "THRESHOLD PACE: ${RunningAnalyticsMath.formatPace(tp, unit)} $paceUnitLabel",
                             color = PaceGuardColors.Zone2
                         )
                     }
@@ -279,6 +295,52 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                             }
                         )
                     )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text("DISTANCE UNIT", style = PaceGuardType.MetricHeader)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DistanceUnit.entries.forEach { opt ->
+                            val isSelected = selectedUnit == opt
+                            Surface(
+                                modifier = Modifier.clickable { selectedUnit = opt },
+                                shape = RoundedCornerShape(4.dp),
+                                color = if (isSelected) PaceGuardColors.SignalLime.copy(alpha = 0.16f) else PaceGuardColors.SurfaceCard,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) PaceGuardColors.SignalLime else PaceGuardColors.HairlineBorder
+                                )
+                            ) {
+                                Text(
+                                    text = if (opt == DistanceUnit.KM) "KILOMETERS (KM)" else "MILES (MI)",
+                                    style = PaceGuardType.MetricHeader.copy(
+                                        color = if (isSelected) PaceGuardColors.SignalLime else PaceGuardColors.TextSecondary
+                                    ),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "AUTO-PAUSE WATCH WHEN STOPPED",
+                            style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = autoPauseEnabled,
+                            onCheckedChange = { autoPauseEnabled = it }
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(12.dp))
                     TacticalPrimaryButton(
                         text = "SAVE ATHLETE PROFILE",
@@ -298,13 +360,15 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                                 strideLengthCeilingMeters = strideText.toDoubleOrNull() ?: profile.strideLengthCeilingMeters,
                                 primaryGoal = goalText,
                                 footstrikeNotes = footstrikeText,
-                                injuryNotes = injuryText
+                                injuryNotes = injuryText,
+                                distanceUnit = selectedUnit
                             )
                             viewModel.saveProfile(updated)
                             viewModel.saveAlertRules(
                                 rules.copy(
                                     breachDurationSec = (breachSecText.toIntOrNull() ?: 12).coerceIn(3, 60),
-                                    cooldownSec = (cooldownSecText.toIntOrNull() ?: 45).coerceIn(10, 300)
+                                    cooldownSec = (cooldownSecText.toIntOrNull() ?: 45).coerceIn(10, 300),
+                                    autoPauseEnabled = autoPauseEnabled
                                 )
                             )
                             showAthleteProfile = false
@@ -444,6 +508,12 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                     itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     StatusPill(text = intervalsBadge, color = intervalsBadgeColor)
+                    if (intervalsConfig.enabled && intervalsConfig.apiKey.isNotBlank()) {
+                        StatusPill(
+                            text = "AUTO EVERY ${intervalsConfig.syncIntervalHours}H${if (intervalsConfig.autoPushToWatch) " • WATCH PUSH ON" else ""}",
+                            color = PaceGuardColors.Zone2
+                        )
+                    }
                     if (intervalsConfig.lastSyncedEpochMs > 0L) {
                         val fmt = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault())
                         Text(
@@ -475,6 +545,7 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                     var icuApiKey by remember(intervalsConfig) { mutableStateOf(intervalsConfig.apiKey) }
                     var showApiKey by remember { mutableStateOf(false) }
                     var daysAhead by remember(intervalsConfig) { mutableIntStateOf(intervalsConfig.syncDaysAhead) }
+                    var syncIntervalHours by remember(intervalsConfig) { mutableIntStateOf(intervalsConfig.syncIntervalHours) }
                     var syncProfileAndZones by remember(intervalsConfig) { mutableStateOf(intervalsConfig.syncProfileAndZones) }
                     var autoPushToWatch by remember(intervalsConfig) { mutableStateOf(intervalsConfig.autoPushToWatch) }
 
@@ -483,6 +554,7 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                         athleteId = icuAthleteId.trim().ifBlank { "0" },
                         apiKey = icuApiKey.trim(),
                         syncDaysAhead = daysAhead,
+                        syncIntervalHours = syncIntervalHours,
                         syncProfileAndZones = syncProfileAndZones,
                         autoPushToWatch = autoPushToWatch
                     )
@@ -548,6 +620,35 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                             ) {
                                 Text(
                                     text = "${d}D",
+                                    style = PaceGuardType.MetricHeader.copy(
+                                        color = if (selected) PaceGuardColors.SignalLime else PaceGuardColors.TextSecondary
+                                    ),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text("AUTO-SYNC EVERY", style = PaceGuardType.MetricHeader)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SYNC_CADENCE_HOURS_OPTIONS.forEach { hrs ->
+                            val selected = syncIntervalHours == hrs
+                            Surface(
+                                modifier = Modifier.clickable { syncIntervalHours = hrs },
+                                shape = RoundedCornerShape(4.dp),
+                                color = if (selected) PaceGuardColors.SignalLime.copy(alpha = 0.16f) else PaceGuardColors.SurfaceCard,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) PaceGuardColors.SignalLime else PaceGuardColors.HairlineBorder
+                                )
+                            ) {
+                                Text(
+                                    text = "${hrs}H",
                                     style = PaceGuardType.MetricHeader.copy(
                                         color = if (selected) PaceGuardColors.SignalLime else PaceGuardColors.TextSecondary
                                     ),
@@ -628,21 +729,25 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                 var model by remember { mutableStateOf("") }
                 var stack by remember { mutableStateOf("36") }
                 var drop by remember { mutableStateOf("8") }
-                var initKm by remember { mutableStateOf("0") }
+                var initDist by remember { mutableStateOf("0") }
+                var maxDist by remember(unit) {
+                    mutableStateOf("%.0f".format(Locale.US, RunningAnalyticsMath.kmToUnit(600.0, unit)))
+                }
                 var feel by remember { mutableStateOf(TorsionalFeel.MODERATE) }
 
                 InstrumentCard(elevated = true) {
                     ProfileTextField(value = model, onValueChange = { model = it }, label = "MODEL NAME")
                     Spacer(modifier = Modifier.height(8.dp))
                     ResponsiveGrid(
-                        normalColumns = 3,
+                        normalColumns = 2,
                         largeFontColumns = 2,
                         horizontalSpacing = 8.dp,
                         verticalSpacing = 8.dp,
                         items = listOf(
                             { mod -> ProfileNumberField(stack, { stack = it.filter(Char::isDigit) }, "STACK (MM)", mod) },
                             { mod -> ProfileNumberField(drop, { drop = it.filter(Char::isDigit) }, "DROP (MM)", mod) },
-                            { mod -> ProfileNumberField(initKm, { initKm = it }, "PRIOR KM", mod, decimal = true) }
+                            { mod -> ProfileNumberField(initDist, { initDist = it }, "PRIOR $unitLabel", mod, decimal = true) },
+                            { mod -> ProfileNumberField(maxDist, { maxDist = it }, "MAX LIMIT ($unitLabel)", mod, decimal = true) }
                         )
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -674,12 +779,15 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                         text = "ADD FOOTWEAR",
                         onClick = {
                             if (model.isNotBlank()) {
+                                val priorKm = RunningAnalyticsMath.unitToKm(initDist.toDoubleOrNull() ?: 0.0, unit)
+                                val limitKm = RunningAnalyticsMath.unitToKm(maxDist.toDoubleOrNull() ?: 600.0, unit)
                                 viewModel.addOrUpdateShoe(
                                     modelName = model,
                                     stackHeightMm = stack.toIntOrNull() ?: 34,
                                     heelDropMm = drop.toIntOrNull() ?: 8,
                                     torsionalFeel = feel,
-                                    initialKm = initKm.toDoubleOrNull() ?: 0.0
+                                    initialKm = priorKm,
+                                    maxKm = limitKm
                                 )
                                 showAddShoe = false
                             }
@@ -692,7 +800,26 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 shoes.forEach { shoe ->
-                    InstrumentCard {
+                    val totalKm = shoe.initialKm + shoe.loggedKm
+                    val safeMaxKm = shoe.maxKm.coerceAtLeast(100.0)
+                    val wearRatio = (totalKm / safeMaxKm).toFloat().coerceIn(0f, 1f)
+                    val wearPct = ((totalKm / safeMaxKm) * 100.0).toInt()
+                    val wearColor = when {
+                        shoe.isRetired -> PaceGuardColors.TextMuted
+                        wearPct >= 100 -> PaceGuardColors.Zone5
+                        wearPct >= 80 -> PaceGuardColors.Zone3
+                        else -> PaceGuardColors.SignalLime
+                    }
+                    val totalDisplay = RunningAnalyticsMath.kmToUnit(totalKm, unit)
+                    val maxDisplay = RunningAnalyticsMath.kmToUnit(safeMaxKm, unit)
+
+                    InstrumentCard(
+                        borderColor = if (!shoe.isRetired && wearPct >= 100) {
+                            PaceGuardColors.Zone5.copy(alpha = 0.7f)
+                        } else {
+                            PaceGuardColors.HairlineBorder
+                        }
+                    ) {
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -710,10 +837,31 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                                 )
                             }
                             Text(
-                                text = "${"%.1f".format(shoe.initialKm + shoe.loggedKm)} KM",
-                                style = PaceGuardType.NumericMedium.copy(
-                                    color = if (shoe.isRetired) PaceGuardColors.TextMuted else PaceGuardColors.SignalLime
-                                )
+                                text = "${"%.1f".format(totalDisplay)} / ${"%.0f".format(maxDisplay)} $unitLabel",
+                                style = PaceGuardType.NumericMedium.copy(color = wearColor)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(PaceGuardColors.ElevatedSurface)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(wearRatio)
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(wearColor)
+                            )
+                        }
+                        if (!shoe.isRetired && wearPct >= 80) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            StatusPill(
+                                text = if (wearPct >= 100) "RETIRE SOON ($wearPct%)" else "NEAR LIMIT ($wearPct%)",
+                                color = wearColor
                             )
                         }
                         Spacer(modifier = Modifier.height(8.dp))
@@ -732,52 +880,6 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                             )
                         }
                     }
-                }
-            }
-        }
-
-        // Optional BYOK AI API slot
-        item {
-            SectionHeader(
-                title = "OPTIONAL BYOK API SLOT",
-                trailing = {
-                    TacticalOutlinedButton(
-                        text = if (showByok) "HIDE" else "CONFIGURE",
-                        onClick = { showByok = !showByok }
-                    )
-                }
-            )
-            if (showByok) {
-                Spacer(modifier = Modifier.height(8.dp))
-                var enabled by remember(byok) { mutableStateOf(byok.enabled) }
-                var endpoint by remember(byok) { mutableStateOf(byok.endpoint) }
-                var apiKey by remember(byok) { mutableStateOf(byok.apiKey) }
-                InstrumentCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "ENABLE DIRECT API",
-                            style = PaceGuardType.MetricHeader,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(checked = enabled, onCheckedChange = { enabled = it })
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    ProfileTextField(endpoint, { endpoint = it }, "ENDPOINT URL")
-                    Spacer(modifier = Modifier.height(8.dp))
-                    ProfileTextField(apiKey, { apiKey = it }, "API KEY (STORED LOCALLY)")
-                    Spacer(modifier = Modifier.height(10.dp))
-                    TacticalOutlinedButton(
-                        text = "SAVE BYOK CONFIG",
-                        onClick = {
-                            viewModel.saveByokConfig(ByokConfig(enabled, endpoint, apiKey))
-                            Toast.makeText(context, "BYOK SAVED", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             }
             Spacer(modifier = Modifier.height(24.dp))

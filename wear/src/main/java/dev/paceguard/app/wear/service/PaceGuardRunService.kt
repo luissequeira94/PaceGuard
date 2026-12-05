@@ -13,6 +13,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
@@ -22,6 +25,7 @@ import androidx.core.app.ServiceCompat
 import androidx.wear.ongoing.OngoingActivity
 import androidx.wear.ongoing.Status
 import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.Granularity
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
@@ -36,6 +40,8 @@ import dev.paceguard.app.wear.feedback.CoachingAudioHapticEngine
 import dev.paceguard.app.wear.permissions.WearPermissionProvider
 import dev.paceguard.app.wear.sync.WearSessionUploader
 import dev.paceguard.shared.engine.AlertHysteresisEngine
+import dev.paceguard.shared.engine.AutoPauseAction
+import dev.paceguard.shared.engine.AutoPauseController
 import dev.paceguard.shared.engine.GpsFix
 import dev.paceguard.shared.engine.GpsPaceSmoother
 import dev.paceguard.shared.engine.HeartRateZoneCalculator
@@ -107,13 +113,21 @@ class PaceGuardRunService : Service(), SensorEventListener {
     private var tickerJob: Job? = null
 
     private lateinit var fusedLocationClient: FusedLocationProviderClient
+    private lateinit var locationManager: LocationManager
     private lateinit var sensorManager: SensorManager
     private var wakeLock: PowerManager.WakeLock? = null
 
-    private val gpsSmoother = GpsPaceSmoother()
+    private val gpsSmoother = GpsPaceSmoother(maxAccuracyMeters = 35f)
     private val cadenceEstimator = RollingCadenceEstimator()
     private var stateMachine: IntervalStateMachine? = null
     private val alertEngine = AlertHysteresisEngine()
+    private val autoPauseController = AutoPauseController()
+    private var isManuallyPaused: Boolean = false
+    @Volatile private var isRunPaused: Boolean = false
+    @Volatile private var lastHardwareGpsFixMs: Long = 0L
+    @Volatile private var lastValidGpsFixMs: Long = 0L
+    @Volatile private var lastGpsAccuracyMeters: Float? = null
+    @Volatile private var lastFedFixTimestampMs: Long = 0L
 
     private var runMode: RunMode = RunMode.SIDECAR
     private var sessionId: String = ""
@@ -135,34 +149,74 @@ class PaceGuardRunService : Service(), SensorEventListener {
     private val routeHistory = mutableListOf<RoutePoint>()
     private val alertHistory = mutableListOf<AlertEventLog>()
 
+    private val gpsLocationListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            handleLocationUpdate(location, fromHardwareGps = true)
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) = Unit
+        override fun onProviderEnabled(provider: String) = Unit
+        override fun onProviderDisabled(provider: String) = Unit
+    }
+
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
-            val loc = result.lastLocation ?: return
-            val now = System.currentTimeMillis()
-            val prevAccepted = gpsSmoother.currentSnapshot().acceptedFixes
-            val snap = gpsSmoother.onFix(
-                GpsFix(
-                    lat = loc.latitude,
-                    lon = loc.longitude,
-                    accuracyMeters = loc.accuracy,
-                    timestampMs = now
-                )
-            )
-            if (runMode == RunMode.STANDALONE && snap.acceptedFixes > prevAccepted) {
-                routeHistory += RoutePoint(
-                    timestampEpochMs = now,
-                    lat = loc.latitude,
-                    lon = loc.longitude,
-                    altitudeMeters = if (loc.hasAltitude()) loc.altitude else null,
-                    accuracyMeters = loc.accuracy
-                )
+            for (loc in result.locations.sortedBy { it.time }) {
+                handleLocationUpdate(loc, fromHardwareGps = false)
             }
+        }
+    }
+
+    private fun handleLocationUpdate(loc: Location, fromHardwareGps: Boolean) {
+        val now = System.currentTimeMillis()
+        if (loc.time > 0L && (now - loc.time) > 10_000L) {
+            return
+        }
+        if (fromHardwareGps) {
+            lastHardwareGpsFixMs = now
+        } else if (now - lastHardwareGpsFixMs < 3_000L) {
+            return
+        }
+
+        val accuracy = if (loc.hasAccuracy()) loc.accuracy else null
+        lastGpsAccuracyMeters = accuracy
+        if (accuracy != null && accuracy > 0f && accuracy <= 35f) {
+            lastValidGpsFixMs = now
+        }
+
+        if (isRunPaused) return
+
+        val ageMs = if (loc.time > 0L) (now - loc.time).coerceIn(0L, 10_000L) else 0L
+        val candidateTs = now - ageMs
+        val fixTs = if (candidateTs <= lastFedFixTimestampMs) lastFedFixTimestampMs + 1L else candidateTs
+        lastFedFixTimestampMs = fixTs
+
+        val prevAccepted = gpsSmoother.currentSnapshot().acceptedFixes
+        val snap = gpsSmoother.onFix(
+            GpsFix(
+                lat = loc.latitude,
+                lon = loc.longitude,
+                accuracyMeters = accuracy ?: 35f,
+                timestampMs = fixTs,
+                speedMps = if (loc.hasSpeed()) loc.speed else null
+            )
+        )
+        if (runMode == RunMode.STANDALONE && snap.acceptedFixes > prevAccepted) {
+            routeHistory += RoutePoint(
+                timestampEpochMs = fixTs,
+                lat = loc.latitude,
+                lon = loc.longitude,
+                altitudeMeters = if (loc.hasAltitude()) loc.altitude else null,
+                accuracyMeters = accuracy ?: 35f
+            )
         }
     }
 
     override fun onCreate() {
         super.onCreate()
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         audioHapticEngine.initialize()
         createNotificationChannel()
@@ -186,7 +240,19 @@ class PaceGuardRunService : Service(), SensorEventListener {
                 val sm = stateMachine ?: return START_STICKY
                 val now = System.currentTimeMillis()
                 val snap = sm.tick(now, gpsSmoother.currentSnapshot().cumulativeDistanceMeters, latestHrBpm, null).snapshot
-                if (snap.isPaused) sm.resume(now) else sm.pause(now)
+                if (snap.isPaused) {
+                    isManuallyPaused = false
+                    isRunPaused = false
+                    autoPauseController.onManualPauseStateChanged(false)
+                    gpsSmoother.clearAnchor()
+                    sm.resume(now)
+                } else {
+                    isManuallyPaused = true
+                    isRunPaused = true
+                    autoPauseController.onManualPauseStateChanged(true)
+                    gpsSmoother.clearAnchor()
+                    sm.pause(now)
+                }
             }
             ACTION_SKIP_BLOCK -> {
                 val sm = stateMachine ?: return START_STICKY
@@ -258,6 +324,13 @@ class PaceGuardRunService : Service(), SensorEventListener {
             alertHistory.clear()
             gpsSmoother.reset()
             cadenceEstimator.reset()
+            autoPauseController.reset()
+            isManuallyPaused = false
+            isRunPaused = false
+            lastHardwareGpsFixMs = 0L
+            lastValidGpsFixMs = 0L
+            lastGpsAccuracyMeters = null
+            lastFedFixTimestampMs = 0L
 
             val sm = IntervalStateMachine(workoutPlan)
             val initSnap = sm.start(sessionStartMs)
@@ -278,8 +351,23 @@ class PaceGuardRunService : Service(), SensorEventListener {
     @SuppressLint("MissingPermission")
     private fun registerSensors() {
         if (WearPermissionProvider.hasFineLocation(this)) {
+            runCatching {
+                if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    locationManager.requestLocationUpdates(
+                        LocationManager.GPS_PROVIDER,
+                        1_000L,
+                        0f,
+                        gpsLocationListener,
+                        Looper.getMainLooper()
+                    )
+                }
+            }
             val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1_000L)
                 .setMinUpdateIntervalMillis(500L)
+                .setMinUpdateDistanceMeters(0f)
+                .setMaxUpdateDelayMillis(1_000L)
+                .setGranularity(Granularity.GRANULARITY_FINE)
+                .setWaitForAccurateLocation(false)
                 .build()
             runCatching {
                 fusedLocationClient.requestLocationUpdates(req, locationCallback, Looper.getMainLooper())
@@ -306,6 +394,34 @@ class PaceGuardRunService : Service(), SensorEventListener {
                 val paceSnap = gpsSmoother.currentSnapshot(now)
                 val cadence = cadenceEstimator.currentCadenceSpm(now)
                 val hr = latestHrBpm
+
+                when (
+                    autoPauseController.evaluate(
+                        nowMs = now,
+                        enabled = alertRules.autoPauseEnabled,
+                        isManuallyPaused = isManuallyPaused,
+                        speedMps = paceSnap.smoothedSpeedMps,
+                        cadenceSpm = cadence
+                    )
+                ) {
+                    AutoPauseAction.AUTO_PAUSE -> {
+                        isRunPaused = true
+                        gpsSmoother.clearAnchor()
+                        sm.pause(now)
+                        activeBanner = "AUTO-PAUSED"
+                        activeBannerZone = 3
+                        bannerClearAtMs = now + 3_000L
+                    }
+                    AutoPauseAction.AUTO_RESUME -> {
+                        isRunPaused = false
+                        gpsSmoother.clearAnchor()
+                        sm.resume(now)
+                        activeBanner = "RESUMED"
+                        activeBannerZone = 2
+                        bannerClearAtMs = now + 2_500L
+                    }
+                    AutoPauseAction.NONE -> Unit
+                }
 
                 val tickResult = sm.tick(
                     nowMs = now,
@@ -347,7 +463,8 @@ class PaceGuardRunService : Service(), SensorEventListener {
                         currentHrBpm = hr,
                         smoothedPaceSecPerKm = paceSnap.smoothedPaceSecPerKm,
                         cadenceSpm = cadence,
-                        fallbackCadenceFloorSpm = athleteProfile.targetCadenceFloorSpm
+                        fallbackCadenceFloorSpm = athleteProfile.targetCadenceFloorSpm,
+                        unit = athleteProfile.distanceUnit
                     )
                     if (alert != null) {
                         sm.recordAlertForCurrentBlock()
@@ -361,14 +478,17 @@ class PaceGuardRunService : Service(), SensorEventListener {
 
                 val zone = hr?.let { HeartRateZoneCalculator.classifyZone(it, hrZones) } ?: 0
                 val avgHr = if (hrHistory.isNotEmpty()) hrHistory.map { it.bpm }.average().roundToInt() else null
+                val block = snap.activeStep.block
+                val resolvedHrCap = block.hrCeilingBpm
+                    ?: block.targetZone?.let { HeartRateZoneCalculator.hrCeilingForZone(it, hrZones) }
 
                 stateHolder.update(
                     ActiveRunUiState(
                         isActive = true,
                         runMode = runMode,
                         workoutName = workoutPlan.name,
-                        blockLabel = snap.activeStep.repeatLabel ?: snap.activeStep.block.label,
-                        blockType = snap.activeStep.block.type,
+                        blockLabel = snap.activeStep.repeatLabel ?: block.label,
+                        blockType = block.type,
                         nextBlockLabel = snap.nextStep?.let { it.repeatLabel ?: it.block.label },
                         isTimedBlock = snap.blockRemainingSec != null,
                         blockRemainingSec = snap.blockRemainingSec,
@@ -382,7 +502,16 @@ class PaceGuardRunService : Service(), SensorEventListener {
                         totalDistanceMeters = paceSnap.cumulativeDistanceMeters,
                         totalElapsedSec = snap.totalActiveElapsedSec,
                         isPaused = snap.isPaused,
+                        isAutoPaused = autoPauseController.isAutoPaused,
                         isVoiceMuted = isVoiceMuted,
+                        targetPaceWindow = block.paceWindow,
+                        targetHrCeilingBpm = resolvedHrCap,
+                        targetZone = block.targetZone,
+                        targetCadenceFloorSpm = block.cadenceFloorSpm ?: athleteProfile.targetCadenceFloorSpm,
+                        distanceUnit = athleteProfile.distanceUnit,
+                        hasGpsPermission = WearPermissionProvider.hasFineLocation(this@PaceGuardRunService),
+                        isGpsLocked = (now - lastValidGpsFixMs) <= 10_000L && lastValidGpsFixMs > 0L,
+                        gpsAccuracyMeters = lastGpsAccuracyMeters,
                         activeAlertBanner = activeBanner,
                         activeAlertZoneColor = activeBannerZone
                     )
@@ -419,6 +548,8 @@ class PaceGuardRunService : Service(), SensorEventListener {
 
     private fun finishAndPersistRun() {
         tickerJob?.cancel()
+        runCatching { locationManager.removeUpdates(gpsLocationListener) }
+        runCatching { fusedLocationClient.removeLocationUpdates(locationCallback) }
         val sm = stateMachine
         val endMs = System.currentTimeMillis()
         val totalDist = gpsSmoother.currentSnapshot(endMs).cumulativeDistanceMeters
@@ -561,6 +692,7 @@ class PaceGuardRunService : Service(), SensorEventListener {
 
     override fun onDestroy() {
         tickerJob?.cancel()
+        runCatching { locationManager.removeUpdates(gpsLocationListener) }
         runCatching { fusedLocationClient.removeLocationUpdates(locationCallback) }
         runCatching { sensorManager.unregisterListener(this) }
         runCatching {

@@ -33,6 +33,7 @@ data class FootwearEntity(
     val torsionalFeel: String,
     val initialKm: Double,
     val loggedKm: Double,
+    val maxKm: Double = 600.0,
     val isRetired: Boolean,
     val createdAtEpochMs: Long
 )
@@ -176,7 +177,7 @@ interface PendingSidecarLogDao {
         RunSessionEntity::class,
         PendingSidecarLogEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class PaceGuardDatabase : RoomDatabase() {
@@ -199,6 +200,12 @@ abstract class PaceGuardDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE workouts ADD COLUMN scheduledDateIso TEXT")
                 db.execSQL("ALTER TABLE workouts ADD COLUMN externalSource TEXT")
                 db.execSQL("ALTER TABLE workouts ADD COLUMN externalId TEXT")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE footwear ADD COLUMN maxKm REAL NOT NULL DEFAULT 600.0")
             }
         }
     }

@@ -1,5 +1,6 @@
 package dev.paceguard.shared.engine
 
+import dev.paceguard.shared.model.DistanceUnit
 import dev.paceguard.shared.model.HeartRateZones
 import dev.paceguard.shared.model.HrSample
 import kotlinx.serialization.Serializable
@@ -22,14 +23,75 @@ object RunningAnalyticsMath {
 
     private const val EARTH_RADIUS_METERS = 6_371_000.0
     private const val MAX_DISPLAY_PACE_SEC_PER_KM = 1800 // 30:00 /km
+    const val KM_TO_MI_FACTOR = 1.609344
 
-    fun formatPace(secPerKm: Int?): String {
+    fun unitLabel(unit: DistanceUnit): String = if (unit == DistanceUnit.MI) "MI" else "KM"
+
+    fun paceUnitLabel(unit: DistanceUnit): String = if (unit == DistanceUnit.MI) "/MI" else "/KM"
+
+    fun distanceValue(meters: Double, unit: DistanceUnit): Double {
+        val km = meters / 1000.0
+        return if (unit == DistanceUnit.MI) km / KM_TO_MI_FACTOR else km
+    }
+
+    fun kmToUnit(km: Double, unit: DistanceUnit): Double =
+        if (unit == DistanceUnit.MI) km / KM_TO_MI_FACTOR else km
+
+    fun unitToKm(value: Double, unit: DistanceUnit): Double =
+        if (unit == DistanceUnit.MI) value * KM_TO_MI_FACTOR else value
+
+    fun formatDistance(meters: Double, unit: DistanceUnit = DistanceUnit.KM, decimals: Int = 2): String =
+        "%.${decimals}f".format(java.util.Locale.US, distanceValue(meters, unit))
+
+    fun secPerKmToUnitSec(secPerKm: Int, unit: DistanceUnit): Int =
+        if (unit == DistanceUnit.MI) (secPerKm * KM_TO_MI_FACTOR).roundToInt() else secPerKm
+
+    fun unitSecToSecPerKm(secPerUnit: Int, unit: DistanceUnit): Int =
+        if (unit == DistanceUnit.MI) (secPerUnit / KM_TO_MI_FACTOR).roundToInt() else secPerUnit
+
+    fun formatPace(secPerKm: Int?, unit: DistanceUnit = DistanceUnit.KM): String {
         if (secPerKm == null || secPerKm <= 0 || secPerKm > MAX_DISPLAY_PACE_SEC_PER_KM) {
             return "--:--"
         }
-        val min = secPerKm / 60
-        val sec = secPerKm % 60
+        val displaySec = secPerKmToUnitSec(secPerKm, unit)
+        val min = displaySec / 60
+        val sec = displaySec % 60
         return "%02d:%02d".format(min, sec)
+    }
+
+    fun formatPaceForSpeech(secPerKm: Int?, unit: DistanceUnit = DistanceUnit.KM): String {
+        if (secPerKm == null || secPerKm <= 0 || secPerKm > MAX_DISPLAY_PACE_SEC_PER_KM) {
+            return ""
+        }
+        val displaySec = secPerKmToUnitSec(secPerKm, unit)
+        val min = displaySec / 60
+        val sec = displaySec % 60
+        return if (sec == 0) "$min flat" else "$min minutes $sec"
+    }
+
+    fun parseMmSsToSeconds(raw: String): Int? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        if (!trimmed.contains(":")) {
+            return trimmed.toIntOrNull()?.takeIf { it > 0 }
+        }
+        val parts = trimmed.split(":")
+        return when (parts.size) {
+            2 -> {
+                val mins = parts[0].toIntOrNull() ?: return null
+                val secs = parts[1].toIntOrNull() ?: return null
+                if (mins < 0 || secs !in 0..59) return null
+                (mins * 60 + secs).takeIf { it > 0 }
+            }
+            3 -> {
+                val hrs = parts[0].toIntOrNull() ?: return null
+                val mins = parts[1].toIntOrNull() ?: return null
+                val secs = parts[2].toIntOrNull() ?: return null
+                if (hrs < 0 || mins !in 0..59 || secs !in 0..59) return null
+                (hrs * 3600 + mins * 60 + secs).takeIf { it > 0 }
+            }
+            else -> null
+        }
     }
 
     fun formatDuration(totalSeconds: Long): String {

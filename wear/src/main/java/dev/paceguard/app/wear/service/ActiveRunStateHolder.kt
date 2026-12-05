@@ -1,6 +1,8 @@
 package dev.paceguard.app.wear.service
 
 import dev.paceguard.shared.model.BlockType
+import dev.paceguard.shared.model.DistanceUnit
+import dev.paceguard.shared.model.PaceWindow
 import dev.paceguard.shared.model.RunMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,7 +29,16 @@ data class ActiveRunUiState(
     val totalDistanceMeters: Double = 0.0,
     val totalElapsedSec: Long = 0L,
     val isPaused: Boolean = false,
+    val isAutoPaused: Boolean = false,
     val isVoiceMuted: Boolean = false,
+    val targetPaceWindow: PaceWindow? = null,
+    val targetHrCeilingBpm: Int? = null,
+    val targetZone: Int? = null,
+    val targetCadenceFloorSpm: Int? = null,
+    val distanceUnit: DistanceUnit = DistanceUnit.KM,
+    val hasGpsPermission: Boolean = true,
+    val isGpsLocked: Boolean = false,
+    val gpsAccuracyMeters: Float? = null,
     val activeAlertBanner: String? = null,
     val activeAlertZoneColor: Int = 2
 )

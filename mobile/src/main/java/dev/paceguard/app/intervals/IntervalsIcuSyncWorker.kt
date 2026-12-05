@@ -2,6 +2,7 @@ package dev.paceguard.app.intervals
 
 import android.content.Context
 import androidx.hilt.work.HiltWorker
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -14,6 +15,7 @@ import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import dev.paceguard.app.data.prefs.AthletePreferencesRepository
+import dev.paceguard.app.widget.PaceGuardWidgetUpdater
 import java.util.concurrent.TimeUnit
 
 @HiltWorker
@@ -30,27 +32,44 @@ class IntervalsIcuSyncWorker @AssistedInject constructor(
             return Result.success()
         }
         return syncRepository.syncNow().fold(
-            onSuccess = { Result.success() },
-            onFailure = { Result.retry() }
+            onSuccess = {
+                PaceGuardWidgetUpdater.updateAllWidgets(applicationContext)
+                Result.success()
+            },
+            onFailure = { err ->
+                val msg = err.message.orEmpty()
+                val isAuthOrConfigError = msg.contains("401") ||
+                    msg.contains("403") ||
+                    msg.contains("404") ||
+                    msg.contains("API key", ignoreCase = true)
+                if (isAuthOrConfigError) Result.success() else Result.retry()
+            }
         )
     }
 
     companion object {
+        const val DEFAULT_INTERVAL_HOURS = 3L
         private const val PERIODIC_WORK_NAME = "paceguard_intervals_periodic_sync"
         private const val IMMEDIATE_WORK_NAME = "paceguard_intervals_immediate_sync"
 
-        fun schedulePeriodic(context: Context) {
+        fun schedulePeriodic(context: Context, intervalHours: Long = DEFAULT_INTERVAL_HOURS) {
+            val hours = intervalHours.coerceIn(1L, 24L)
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
-            val request = PeriodicWorkRequestBuilder<IntervalsIcuSyncWorker>(6, TimeUnit.HOURS)
+            val request = PeriodicWorkRequestBuilder<IntervalsIcuSyncWorker>(hours, TimeUnit.HOURS)
                 .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                 .build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                 PERIODIC_WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 request
             )
+        }
+
+        fun cancelPeriodic(context: Context) {
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(PERIODIC_WORK_NAME)
         }
 
         fun triggerNow(context: Context) {
@@ -60,7 +79,7 @@ class IntervalsIcuSyncWorker @AssistedInject constructor(
             val request = OneTimeWorkRequestBuilder<IntervalsIcuSyncWorker>()
                 .setConstraints(constraints)
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork(
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 IMMEDIATE_WORK_NAME,
                 ExistingWorkPolicy.REPLACE,
                 request

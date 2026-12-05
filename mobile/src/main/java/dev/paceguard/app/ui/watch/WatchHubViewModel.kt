@@ -23,6 +23,7 @@ import javax.inject.Inject
 data class MobileReadinessState(
     val hcAvailable: Boolean = false,
     val hcReadGranted: Boolean = false,
+    val hcBackgroundGranted: Boolean = false,
     val hcWriteGranted: Boolean = false,
     val batteryUnrestricted: Boolean = false
 )
@@ -59,6 +60,7 @@ class WatchHubViewModel @Inject constructor(
             _readiness.value = MobileReadinessState(
                 hcAvailable = avail,
                 hcReadGranted = HealthConnectManager.CORE_READ_PERMISSIONS.all { it in granted },
+                hcBackgroundGranted = HealthConnectManager.BACKGROUND_READ_PERMISSION in granted,
                 hcWriteGranted = HealthConnectManager.WRITE_PERMISSIONS.all { it in granted },
                 batteryUnrestricted = unrestricted
             )

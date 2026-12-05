@@ -30,8 +30,10 @@ import dev.paceguard.app.ui.theme.SectionHeader
 import dev.paceguard.app.ui.theme.StatusPill
 import dev.paceguard.app.ui.theme.TacticalOutlinedButton
 import dev.paceguard.app.ui.theme.TacticalPrimaryButton
+import dev.paceguard.shared.engine.RunningAnalyticsMath
 import dev.paceguard.shared.engine.WorkoutFlattener
 import dev.paceguard.shared.model.BlockTrigger
+import dev.paceguard.shared.model.DistanceUnit
 import dev.paceguard.shared.model.SOURCE_INTERVALS_ICU
 import dev.paceguard.shared.model.WorkoutPlan
 import java.time.LocalDate
@@ -48,6 +50,7 @@ fun WorkoutsScreen(
     val pushMessage by viewModel.pushMessage.collectAsStateWithLifecycle()
     val intervalsConfig by viewModel.intervalsConfig.collectAsStateWithLifecycle()
     val isSyncingIntervals by viewModel.isSyncingIntervals.collectAsStateWithLifecycle()
+    val distanceUnit by viewModel.distanceUnit.collectAsStateWithLifecycle()
 
     val todayIso = remember { LocalDate.now().toString() }
     val tomorrowIso = remember { LocalDate.now().plusDays(1).toString() }
@@ -128,6 +131,7 @@ fun WorkoutsScreen(
                 val isToday = plan.scheduledDateIso == todayIso
                 WorkoutPlanCard(
                     plan = plan,
+                    distanceUnit = distanceUnit,
                     scheduleBadge = formatScheduleBadge(plan.scheduledDateIso, todayIso, tomorrowIso),
                     highlightToday = isToday,
                     onEdit = { onEditWorkout(plan.id) },
@@ -144,6 +148,7 @@ fun WorkoutsScreen(
         items(libraryWorkouts, key = { "lib_${it.id}" }) { plan ->
             WorkoutPlanCard(
                 plan = plan,
+                distanceUnit = distanceUnit,
                 scheduleBadge = null,
                 highlightToday = false,
                 onEdit = { onEditWorkout(plan.id) },
@@ -157,6 +162,7 @@ fun WorkoutsScreen(
 @Composable
 private fun WorkoutPlanCard(
     plan: WorkoutPlan,
+    distanceUnit: DistanceUnit,
     scheduleBadge: String?,
     highlightToday: Boolean,
     onEdit: () -> Unit,
@@ -167,6 +173,12 @@ private fun WorkoutPlanCard(
         when (val t = it.block.trigger) {
             is BlockTrigger.DurationTrigger -> t.durationSec.toLong()
             else -> 0L
+        }
+    }
+    val totalDistMeters = flattened.sumOf {
+        when (val t = it.block.trigger) {
+            is BlockTrigger.DistanceTrigger -> t.distanceMeters
+            else -> 0.0
         }
     }
     val hasOpen = flattened.any { it.block.trigger is BlockTrigger.OpenTrigger }
@@ -227,6 +239,10 @@ private fun WorkoutPlanCard(
         ) {
             val summary = buildString {
                 if (totalTimedSec > 0L) append("${totalTimedSec / 60}M TIMED")
+                if (totalDistMeters > 0.0) {
+                    if (isNotEmpty()) append(" + ")
+                    append("${RunningAnalyticsMath.formatDistance(totalDistMeters, distanceUnit, decimals = 1)} ${RunningAnalyticsMath.unitLabel(distanceUnit)}")
+                }
                 if (hasOpen) {
                     if (isNotEmpty()) append(" + ")
                     append("OPEN BLOCK")

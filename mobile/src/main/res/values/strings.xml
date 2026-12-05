@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">PaceGuard</string>
+    <string name="widget_today_workout_name">Today\'s Training Plan</string>
+    <string name="widget_today_workout_desc">Shows today\'s or next scheduled running workout and target guardrails.</string>
+    <string name="widget_last_run_name">Last Run Telemetry</string>
+    <string name="widget_last_run_desc">Displays distance, average pace, and heart rate from your latest run.</string>
+    <string name="widget_weekly_summary_name">Weekly Run Summary</string>
+    <string name="widget_weekly_summary_desc">Tracks your Monday–Sunday distance, active time, and average pace.</string>
 </resources>

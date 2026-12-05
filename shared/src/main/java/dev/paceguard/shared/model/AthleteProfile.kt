@@ -10,6 +10,12 @@ enum class DataSourceTag {
 }
 
 @Serializable
+enum class DistanceUnit {
+    KM,
+    MI
+}
+
+@Serializable
 data class ZoneBound(
     val zone: Int,
     val label: String,
@@ -43,7 +49,8 @@ data class AlertRules(
     val breachDurationSec: Int = 12,
     val cooldownSec: Int = 45,
     val voiceEnabled: Boolean = true,
-    val hapticsEnabled: Boolean = true
+    val hapticsEnabled: Boolean = true,
+    val autoPauseEnabled: Boolean = false
 )
 
 @Serializable
@@ -62,6 +69,7 @@ data class AthleteProfile(
     val footstrikeNotes: String = "",
     val injuryNotes: String = "",
     val primaryGoal: String = "Aerobic Base & Durability",
+    val distanceUnit: DistanceUnit = DistanceUnit.KM,
     val updatedAtEpochMs: Long = 0L
 )
 

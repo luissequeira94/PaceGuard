@@ -1,9 +1,12 @@
 package dev.paceguard.app.intervals
 
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.paceguard.app.data.local.WorkoutDao
 import dev.paceguard.app.data.local.WorkoutEntity
 import dev.paceguard.app.data.prefs.AthletePreferencesRepository
 import dev.paceguard.app.wearsync.WatchSyncRepository
+import dev.paceguard.app.widget.PaceGuardWidgetUpdater
 import dev.paceguard.shared.intervals.IntervalsIcuMapper
 import dev.paceguard.shared.model.SOURCE_INTERVALS_ICU
 import dev.paceguard.shared.model.WorkoutPlan
@@ -31,6 +34,7 @@ object IntervalsReconciliation {
 
 @Singleton
 class IntervalsIcuSyncRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val apiClient: IntervalsIcuApiClient,
     private val prefsRepo: AthletePreferencesRepository,
     private val workoutDao: WorkoutDao,
@@ -135,6 +139,7 @@ class IntervalsIcuSyncRepository @Inject constructor(
                 summary = summary,
                 error = null
             )
+            PaceGuardWidgetUpdater.requestRefreshAsync(context)
 
             IntervalsSyncResult(
                 syncedWorkoutsCount = mappedPlans.size,

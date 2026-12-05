@@ -1,8 +1,10 @@
 package dev.paceguard.app.ui.workouts
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.paceguard.app.data.local.WorkoutDao
 import dev.paceguard.app.data.local.WorkoutEntity
 import dev.paceguard.app.data.prefs.AthletePreferencesRepository
@@ -10,8 +12,10 @@ import dev.paceguard.app.data.prefs.IntervalsIcuConfig
 import dev.paceguard.app.intervals.IntervalsIcuSyncRepository
 import dev.paceguard.app.wearsync.WatchSyncRepository
 import dev.paceguard.app.wearsync.WatchSyncStatus
+import dev.paceguard.app.widget.PaceGuardWidgetUpdater
 import dev.paceguard.shared.model.BlockTrigger
 import dev.paceguard.shared.model.BlockType
+import dev.paceguard.shared.model.DistanceUnit
 import dev.paceguard.shared.model.IntervalBlock
 import dev.paceguard.shared.model.StarterWorkouts
 import dev.paceguard.shared.model.WorkoutPlan
@@ -29,6 +33,7 @@ import javax.inject.Inject
 
 @HiltViewModel
 class WorkoutsViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val workoutDao: WorkoutDao,
     private val prefsRepo: AthletePreferencesRepository,
     private val watchSyncRepository: WatchSyncRepository,
@@ -48,6 +53,10 @@ class WorkoutsViewModel @Inject constructor(
 
     val intervalsConfig: StateFlow<IntervalsIcuConfig> = prefsRepo.intervalsIcuConfigFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), IntervalsIcuConfig())
+
+    val distanceUnit: StateFlow<DistanceUnit> = prefsRepo.profileFlow
+        .map { it.distanceUnit }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DistanceUnit.KM)
 
     private val _isSyncingIntervals = MutableStateFlow(false)
     val isSyncingIntervals: StateFlow<Boolean> = _isSyncingIntervals.asStateFlow()
@@ -124,12 +133,14 @@ class WorkoutsViewModel @Inject constructor(
                     externalId = updated.externalId
                 )
             )
+            PaceGuardWidgetUpdater.requestRefreshAsync(context)
         }
     }
 
     fun deleteWorkout(id: String) {
         viewModelScope.launch {
             workoutDao.deleteById(id)
+            PaceGuardWidgetUpdater.requestRefreshAsync(context)
         }
     }
 

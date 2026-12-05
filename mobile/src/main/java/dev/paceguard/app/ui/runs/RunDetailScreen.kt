@@ -151,8 +151,8 @@ fun RunDetailScreen(
                         { cellMod ->
                             MetricCell(
                                 label = "DISTANCE",
-                                value = "%.2f".format(currentRun.distanceMeters / 1000.0),
-                                unit = "KM",
+                                value = RunningAnalyticsMath.formatDistance(currentRun.distanceMeters, profile.distanceUnit),
+                                unit = RunningAnalyticsMath.unitLabel(profile.distanceUnit),
                                 valueStyle = PaceGuardType.NumericCard,
                                 modifier = cellMod
                             )
@@ -168,8 +168,8 @@ fun RunDetailScreen(
                         { cellMod ->
                             MetricCell(
                                 label = "AVG PACE",
-                                value = RunningAnalyticsMath.formatPace(currentRun.avgPaceSecPerKm),
-                                unit = "/KM",
+                                value = RunningAnalyticsMath.formatPace(currentRun.avgPaceSecPerKm, profile.distanceUnit),
+                                unit = RunningAnalyticsMath.paceUnitLabel(profile.distanceUnit),
                                 valueStyle = PaceGuardType.NumericCard,
                                 modifier = cellMod
                             )
@@ -290,7 +290,7 @@ fun RunDetailScreen(
                 InstrumentCard {
                     SectionHeader(title = "STRUCTURED INTERVAL SPLITS (${splits.size})")
                     Spacer(modifier = Modifier.height(10.dp))
-                    IntervalSplitBarChart(splits = splits)
+                    IntervalSplitBarChart(splits = splits, distanceUnit = profile.distanceUnit)
                 }
             }
         }
@@ -388,8 +388,10 @@ fun RunDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         shoes.filter { !it.isRetired || it.id == selectedFootwearId }.forEach { shoe ->
+                            val shoeDist = RunningAnalyticsMath.kmToUnit(shoe.initialKm + shoe.loggedKm, profile.distanceUnit)
+                            val unitLbl = RunningAnalyticsMath.unitLabel(profile.distanceUnit)
                             SelectableChip(
-                                label = "${shoe.modelName} (${"%.0f".format(shoe.initialKm + shoe.loggedKm)} KM)",
+                                label = "${shoe.modelName} (${"%.0f".format(shoeDist)} $unitLbl)",
                                 selected = selectedFootwearId == shoe.id,
                                 onClick = {
                                     selectedFootwearId = if (selectedFootwearId == shoe.id) null else shoe.id

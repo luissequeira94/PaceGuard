@@ -38,7 +38,11 @@ object MobileModule {
             PaceGuardDatabase::class.java,
             "paceguard_mobile.db"
         )
-            .addMigrations(PaceGuardDatabase.MIGRATION_1_2, PaceGuardDatabase.MIGRATION_2_3)
+            .addMigrations(
+                PaceGuardDatabase.MIGRATION_1_2,
+                PaceGuardDatabase.MIGRATION_2_3,
+                PaceGuardDatabase.MIGRATION_3_4
+            )
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 

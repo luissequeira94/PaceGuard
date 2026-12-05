@@ -2,6 +2,7 @@ package dev.paceguard.shared.engine
 
 import dev.paceguard.shared.model.AlertRules
 import dev.paceguard.shared.model.AlertType
+import dev.paceguard.shared.model.DistanceUnit
 import dev.paceguard.shared.model.HeartRateZones
 import dev.paceguard.shared.model.IntervalBlock
 
@@ -42,7 +43,7 @@ class AlertHysteresisEngine(
         resetBlockState(clearCooldowns = false)
         val display = repeatLabel ?: nextBlock.label
         val cueSuffix = nextBlock.breathingCue?.let { ". $it" } ?: ""
-        val hrSuffix = nextBlock.hrCeilingBpm?.let { ", cap $it" } ?: ""
+        val hrSuffix = nextBlock.hrCeilingBpm?.let { ". Keep heart rate under $it" } ?: ""
         return AlertSignal(
             type = AlertType.INTERVAL_TRANSITION,
             voiceText = "$display$hrSuffix$cueSuffix",
@@ -58,7 +59,8 @@ class AlertHysteresisEngine(
         currentHrBpm: Int?,
         smoothedPaceSecPerKm: Int?,
         cadenceSpm: Int?,
-        fallbackCadenceFloorSpm: Int?
+        fallbackCadenceFloorSpm: Int?,
+        unit: DistanceUnit = DistanceUnit.KM
     ): AlertSignal? {
         val breachDurationMs = rules.breachDurationSec.coerceAtLeast(1) * 1000L
         val cooldownMs = rules.cooldownSec.coerceAtLeast(1) * 1000L
@@ -80,27 +82,29 @@ class AlertHysteresisEngine(
         if (checkHysteresis(AlertType.HR_CEILING_BREACH, hrBreached, nowMs, breachDurationMs, cooldownMs)) {
             candidates += AlertSignal(
                 type = AlertType.HR_CEILING_BREACH,
-                voiceText = "Heart rate $currentHrBpm. Cap $hrCeiling. Ease off.",
+                voiceText = "Easy. Heart rate $currentHrBpm, over cap $hrCeiling.",
                 shortBanner = "HR $currentHrBpm > CAP $hrCeiling",
                 timestampMs = nowMs
             )
         }
 
         if (checkHysteresis(AlertType.PACE_TOO_FAST, paceFast, nowMs, breachDurationMs, cooldownMs)) {
-            val formatted = RunningAnalyticsMath.formatPace(smoothedPaceSecPerKm)
+            val speechPace = RunningAnalyticsMath.formatPaceForSpeech(smoothedPaceSecPerKm, unit)
+            val voice = if (speechPace.isNotEmpty()) "Slow down. Pace $speechPace." else "Slow down."
             candidates += AlertSignal(
                 type = AlertType.PACE_TOO_FAST,
-                voiceText = "Pace fast, $formatted. Brake slightly.",
+                voiceText = voice,
                 shortBanner = "PACE FAST — BRAKE",
                 timestampMs = nowMs
             )
         }
 
         if (checkHysteresis(AlertType.PACE_TOO_SLOW, paceSlow, nowMs, breachDurationMs, cooldownMs)) {
-            val formatted = RunningAnalyticsMath.formatPace(smoothedPaceSecPerKm)
+            val speechPace = RunningAnalyticsMath.formatPaceForSpeech(smoothedPaceSecPerKm, unit)
+            val voice = if (speechPace.isNotEmpty()) "Pick it up. Pace $speechPace." else "Pick it up."
             candidates += AlertSignal(
                 type = AlertType.PACE_TOO_SLOW,
-                voiceText = "Pace slow, $formatted. Pick up.",
+                voiceText = voice,
                 shortBanner = "PACE SLOW — LIFT",
                 timestampMs = nowMs
             )
@@ -109,7 +113,7 @@ class AlertHysteresisEngine(
         if (checkHysteresis(AlertType.CADENCE_LOW, cadenceLow, nowMs, breachDurationMs, cooldownMs)) {
             candidates += AlertSignal(
                 type = AlertType.CADENCE_LOW,
-                voiceText = "Cadence $cadenceSpm. Quick steps.",
+                voiceText = "Quick steps. Cadence $cadenceSpm.",
                 shortBanner = "CADENCE $cadenceSpm < $cadenceFloor",
                 timestampMs = nowMs
             )

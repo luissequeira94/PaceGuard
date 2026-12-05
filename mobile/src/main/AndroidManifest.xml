@@ -15,6 +15,7 @@
     <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
     <uses-permission android:name="android.permission.health.READ_SLEEP" />
     <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY" />
+    <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND" />
 
     <!-- Health Connect Write Permissions (Standalone Mode) -->
     <uses-permission android:name="android.permission.health.WRITE_EXERCISE" />
@@ -40,6 +41,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.PaceGuard">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -73,6 +75,43 @@
                     android:scheme="wear" />
             </intent-filter>
         </service>
+
+        <receiver
+            android:name=".widget.TodayWorkoutWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_today_workout_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="dev.paceguard.app.widget.ACTION_REFRESH_TODAY_WORKOUT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_today_workout_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.LastRunWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_last_run_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_last_run_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.WeeklySummaryWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_weekly_summary_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_weekly_summary_info" />
+        </receiver>
 
         <!-- Disable default WorkManager initializer so HiltWorkerFactory is used -->
         <provider

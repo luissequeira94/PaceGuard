@@ -1,15 +1,11 @@
 package dev.paceguard.app.wear.ui
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
@@ -24,12 +20,10 @@ import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
-import dev.paceguard.app.wear.permissions.WearPermissionProvider
 import dev.paceguard.app.wear.ui.theme.WearGuardColors
 import dev.paceguard.app.wear.ui.theme.WearGuardType
 import dev.paceguard.shared.engine.WorkoutFlattener
 import dev.paceguard.shared.model.RunMode
-import dev.paceguard.shared.model.WorkoutPlan
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -38,38 +32,16 @@ import java.util.Locale
 fun HomeScreen(
     viewModel: WearViewModel,
     onOpenReadiness: () -> Unit,
-    onRunStarted: () -> Unit
+    onSelectActivity: (PreviewTarget) -> Unit
 ) {
-    val context = LocalContext.current
     val workouts by viewModel.workouts.collectAsStateWithLifecycle()
     val mode by viewModel.selectedMode.collectAsStateWithLifecycle()
     val pendingUploads by viewModel.pendingUploadsCount.collectAsStateWithLifecycle()
+    val gpsStatus by viewModel.gpsStatus.collectAsStateWithLifecycle()
 
-    var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-
-    val permLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        if (WearPermissionProvider.hasCoreRunPermissions(context)) {
-            pendingAction?.invoke()
-            pendingAction = null
-        } else {
-            pendingAction = null
-            onOpenReadiness()
-        }
-    }
-
-    fun launchWithPermissions(action: () -> Unit) {
-        if (WearPermissionProvider.hasCoreRunPermissions(context)) {
-            action()
-            onRunStarted()
-        } else {
-            pendingAction = {
-                action()
-                onRunStarted()
-            }
-            permLauncher.launch(WearPermissionProvider.requiredForegroundPermissions())
-        }
+    DisposableEffect(Unit) {
+        viewModel.startPreRunGpsProbe()
+        onDispose { viewModel.stopPreRunGpsProbe() }
     }
 
     val listState = rememberTransformingLazyColumnState()
@@ -108,6 +80,43 @@ fun HomeScreen(
             }
 
             item {
+                val gpsColor = when {
+                    gpsStatus.isLocked -> WearGuardColors.SignalLime
+                    else -> WearGuardColors.Zone3
+                }
+                val gpsLabel = when {
+                    !gpsStatus.hasPermission -> "GPS PERMISSION NEEDED"
+                    gpsStatus.isLocked -> "GPS LOCKED (±${gpsStatus.accuracyMeters?.toInt() ?: 0}M)"
+                    gpsStatus.accuracyMeters != null -> "GPS WEAK (±${gpsStatus.accuracyMeters!!.toInt()}M)"
+                    else -> "GPS SEARCHING..."
+                }
+                FilledTonalButton(
+                    onClick = {
+                        if (!gpsStatus.hasPermission) {
+                            onOpenReadiness()
+                        } else {
+                            viewModel.startPreRunGpsProbe()
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = WearGuardColors.SurfaceCard,
+                        contentColor = gpsColor
+                    ),
+                    label = {
+                        Text(
+                            text = gpsLabel,
+                            style = WearGuardType.MetricHeader.copy(color = gpsColor),
+                            maxLines = 1
+                        )
+                    }
+                )
+            }
+
+            item {
                 FilledTonalButton(
                     onClick = { viewModel.toggleRunMode() },
                     modifier = Modifier
@@ -135,7 +144,7 @@ fun HomeScreen(
 
             item {
                 Button(
-                    onClick = { launchWithPermissions { viewModel.startFreeHrCappedRun() } },
+                    onClick = { onSelectActivity(PreviewTarget.FreeRun) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .transformedHeight(this, spec),
@@ -170,7 +179,7 @@ fun HomeScreen(
                 items(todaysWorkouts, key = { "today_${it.id}" }) { plan ->
                     val steps = WorkoutFlattener.flatten(plan).size
                     FilledTonalButton(
-                        onClick = { launchWithPermissions { viewModel.startWorkout(plan.id) } },
+                        onClick = { onSelectActivity(PreviewTarget.Workout(plan.id)) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .transformedHeight(this, spec),
@@ -213,7 +222,7 @@ fun HomeScreen(
                     val steps = WorkoutFlattener.flatten(plan).size
                     val dateLabel = formatWearScheduleDate(plan.scheduledDateIso, tomorrowIso)
                     FilledTonalButton(
-                        onClick = { launchWithPermissions { viewModel.startWorkout(plan.id) } },
+                        onClick = { onSelectActivity(PreviewTarget.Workout(plan.id)) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .transformedHeight(this, spec),
@@ -255,7 +264,7 @@ fun HomeScreen(
             items(libraryWorkouts, key = { "lib_${it.id}" }) { plan ->
                 val steps = WorkoutFlattener.flatten(plan).size
                 FilledTonalButton(
-                    onClick = { launchWithPermissions { viewModel.startWorkout(plan.id) } },
+                    onClick = { onSelectActivity(PreviewTarget.Workout(plan.id)) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .transformedHeight(this, spec),

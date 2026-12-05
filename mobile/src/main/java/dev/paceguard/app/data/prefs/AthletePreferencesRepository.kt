@@ -31,10 +31,11 @@ data class ByokConfig(
 )
 
 data class IntervalsIcuConfig(
-    val enabled: Boolean = false,
+    val enabled: Boolean = true,
     val athleteId: String = "0",
     val apiKey: String = "",
     val syncDaysAhead: Int = 14,
+    val syncIntervalHours: Int = 3,
     val syncProfileAndZones: Boolean = true,
     val autoPushToWatch: Boolean = true,
     val lastSyncedEpochMs: Long = 0L,
@@ -63,11 +64,13 @@ class AthletePreferencesRepository @Inject constructor(
         val INTERVALS_ATHLETE_ID = stringPreferencesKey("intervals_athlete_id")
         val INTERVALS_API_KEY_ENC = stringPreferencesKey("intervals_api_key_enc")
         val INTERVALS_DAYS_AHEAD = intPreferencesKey("intervals_days_ahead")
+        val INTERVALS_SYNC_INTERVAL_HOURS = intPreferencesKey("intervals_sync_interval_hours")
         val INTERVALS_SYNC_PROFILE = booleanPreferencesKey("intervals_sync_profile")
         val INTERVALS_AUTO_PUSH_WATCH = booleanPreferencesKey("intervals_auto_push_watch")
         val INTERVALS_LAST_SYNC_MS = longPreferencesKey("intervals_last_sync_ms")
         val INTERVALS_LAST_SUMMARY = stringPreferencesKey("intervals_last_summary")
         val INTERVALS_LAST_ERROR = stringPreferencesKey("intervals_last_error")
+        val LAST_HC_SYNC_MS = longPreferencesKey("last_hc_sync_ms")
     }
 
     val profileFlow: Flow<AthleteProfile> = context.paceGuardDataStore.data.map { prefs ->
@@ -96,6 +99,10 @@ class AthletePreferencesRepository @Inject constructor(
         prefs[Keys.LAST_WATCH_SYNC_MS] ?: 0L
     }
 
+    val lastHcSyncMsFlow: Flow<Long> = context.paceGuardDataStore.data.map { prefs ->
+        prefs[Keys.LAST_HC_SYNC_MS] ?: 0L
+    }
+
     val byokConfigFlow: Flow<ByokConfig> = context.paceGuardDataStore.data.map { prefs ->
         ByokConfig(
             enabled = prefs[Keys.BYOK_ENABLED] ?: false,
@@ -106,10 +113,11 @@ class AthletePreferencesRepository @Inject constructor(
 
     val intervalsIcuConfigFlow: Flow<IntervalsIcuConfig> = context.paceGuardDataStore.data.map { prefs ->
         IntervalsIcuConfig(
-            enabled = prefs[Keys.INTERVALS_ENABLED] ?: false,
+            enabled = prefs[Keys.INTERVALS_ENABLED] ?: true,
             athleteId = prefs[Keys.INTERVALS_ATHLETE_ID]?.ifBlank { null } ?: "0",
             apiKey = prefs[Keys.INTERVALS_API_KEY_ENC]?.let { secretCipher.decrypt(it) } ?: "",
             syncDaysAhead = (prefs[Keys.INTERVALS_DAYS_AHEAD] ?: 14).coerceIn(1, 30),
+            syncIntervalHours = (prefs[Keys.INTERVALS_SYNC_INTERVAL_HOURS] ?: 3).coerceIn(2, 12),
             syncProfileAndZones = prefs[Keys.INTERVALS_SYNC_PROFILE] ?: true,
             autoPushToWatch = prefs[Keys.INTERVALS_AUTO_PUSH_WATCH] ?: true,
             lastSyncedEpochMs = prefs[Keys.INTERVALS_LAST_SYNC_MS] ?: 0L,
@@ -175,6 +183,12 @@ class AthletePreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun setLastHcSyncMs(epochMs: Long) {
+        context.paceGuardDataStore.edit { prefs ->
+            prefs[Keys.LAST_HC_SYNC_MS] = epochMs
+        }
+    }
+
     suspend fun hasSeededTemplates(): Boolean =
         context.paceGuardDataStore.data.first()[Keys.HAS_SEEDED_TEMPLATES] ?: false
 
@@ -214,6 +228,7 @@ class AthletePreferencesRepository @Inject constructor(
                 prefs[Keys.INTERVALS_API_KEY_ENC] = secretCipher.encrypt(trimmedKey)
             }
             prefs[Keys.INTERVALS_DAYS_AHEAD] = config.syncDaysAhead.coerceIn(1, 30)
+            prefs[Keys.INTERVALS_SYNC_INTERVAL_HOURS] = config.syncIntervalHours.coerceIn(2, 12)
             prefs[Keys.INTERVALS_SYNC_PROFILE] = config.syncProfileAndZones
             prefs[Keys.INTERVALS_AUTO_PUSH_WATCH] = config.autoPushToWatch
         }

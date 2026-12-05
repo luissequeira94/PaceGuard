@@ -32,6 +32,7 @@ import dev.paceguard.app.ui.theme.PaceGuardType
 import dev.paceguard.app.ui.theme.isExtraLargeFontScale
 import dev.paceguard.shared.engine.RunningAnalyticsMath
 import dev.paceguard.shared.engine.ZoneTimeSlice
+import dev.paceguard.shared.model.DistanceUnit
 import dev.paceguard.shared.model.HrSample
 import dev.paceguard.shared.model.SpeedSample
 import dev.paceguard.shared.model.SplitRecord
@@ -244,7 +245,8 @@ fun PaceHrDualSparkline(
 @Composable
 fun IntervalSplitBarChart(
     splits: List<SplitRecord>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    distanceUnit: DistanceUnit = DistanceUnit.KM
 ) {
     if (splits.isEmpty()) return
     val paces = splits.mapNotNull { it.avgPaceSecPerKm }
@@ -278,7 +280,7 @@ fun IntervalSplitBarChart(
                         modifier = Modifier.weight(1f, fill = true)
                     )
                     Text(
-                        text = "${RunningAnalyticsMath.formatPace(split.avgPaceSecPerKm)} /KM  |  ${split.avgHrBpm ?: "--"} BPM  |  ${RunningAnalyticsMath.formatDuration(durSec)}",
+                        text = "${RunningAnalyticsMath.formatPace(split.avgPaceSecPerKm, distanceUnit)} ${RunningAnalyticsMath.paceUnitLabel(distanceUnit)}  |  ${split.avgHrBpm ?: "--"} BPM  |  ${RunningAnalyticsMath.formatDuration(durSec)}",
                         style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary)
                     )
                 }

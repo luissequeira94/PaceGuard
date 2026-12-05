@@ -14,6 +14,7 @@ import dev.paceguard.app.health.AiCoachPromptFormatter
 import dev.paceguard.app.health.HcAvailability
 import dev.paceguard.app.health.HealthConnectManager
 import dev.paceguard.app.health.RunTelemetryForExport
+import dev.paceguard.app.widget.PaceGuardWidgetUpdater
 import dev.paceguard.shared.engine.ZoneTimeSlice
 import dev.paceguard.shared.model.AlertEventLog
 import dev.paceguard.shared.model.AthleteProfile
@@ -65,6 +66,9 @@ class RunsViewModel @Inject constructor(
             dev.paceguard.shared.engine.HeartRateZoneCalculator.calculateKarvonenZones(56, 188)
         )
 
+    val lastHcSyncMs: StateFlow<Long> = prefsRepo.lastHcSyncMsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
     private val _uiState = MutableStateFlow(RunsUiState())
     val uiState: StateFlow<RunsUiState> = _uiState.asStateFlow()
 
@@ -99,6 +103,7 @@ class RunsViewModel @Inject constructor(
                 grantedPermissions = granted,
                 syncMessage = summary.statusMessage
             )
+            PaceGuardWidgetUpdater.requestRefreshAsync(context)
         }
     }
 

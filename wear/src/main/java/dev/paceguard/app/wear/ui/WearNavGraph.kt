@@ -32,8 +32,22 @@ fun WearNavGraph(viewModel: WearViewModel = hiltViewModel()) {
                 HomeScreen(
                     viewModel = viewModel,
                     onOpenReadiness = { navController.navigate("readiness") },
+                    onSelectActivity = { target ->
+                        viewModel.selectPreview(target)
+                        navController.navigate("workout_preview") {
+                            launchSingleTop = true
+                        }
+                    }
+                )
+            }
+            composable("workout_preview") {
+                WorkoutPreviewScreen(
+                    viewModel = viewModel,
+                    onCancel = { navController.popBackStack() },
+                    onOpenReadiness = { navController.navigate("readiness") },
                     onRunStarted = {
                         navController.navigate("active_run") {
+                            popUpTo("home") { inclusive = false }
                             launchSingleTop = true
                         }
                     }

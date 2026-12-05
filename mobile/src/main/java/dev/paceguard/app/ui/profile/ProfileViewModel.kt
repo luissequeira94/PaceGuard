@@ -1,14 +1,18 @@
 package dev.paceguard.app.ui.profile
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.paceguard.app.data.local.FootwearDao
 import dev.paceguard.app.data.local.FootwearEntity
 import dev.paceguard.app.data.prefs.AthletePreferencesRepository
 import dev.paceguard.app.data.prefs.ByokConfig
 import dev.paceguard.app.data.prefs.IntervalsIcuConfig
 import dev.paceguard.app.intervals.IntervalsIcuSyncRepository
+import dev.paceguard.app.intervals.IntervalsIcuSyncWorker
+import dev.paceguard.app.widget.PaceGuardWidgetUpdater
 import dev.paceguard.shared.engine.HeartRateZoneCalculator
 import dev.paceguard.shared.model.AlertRules
 import dev.paceguard.shared.model.AthleteProfile
@@ -25,6 +29,7 @@ import javax.inject.Inject
 
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val prefsRepo: AthletePreferencesRepository,
     private val footwearDao: FootwearDao,
     private val intervalsSyncRepo: IntervalsIcuSyncRepository
@@ -61,6 +66,7 @@ class ProfileViewModel @Inject constructor(
     fun saveProfile(updated: AthleteProfile) {
         viewModelScope.launch {
             prefsRepo.saveProfile(updated)
+            PaceGuardWidgetUpdater.requestRefreshAsync(context)
         }
     }
 
@@ -91,7 +97,12 @@ class ProfileViewModel @Inject constructor(
     fun saveIntervalsConfig(config: IntervalsIcuConfig) {
         viewModelScope.launch {
             prefsRepo.saveIntervalsIcuConfig(config)
-            _intervalsStatusMessage.value = "INTERVALS.ICU CONFIG SAVED"
+            applyPeriodicSchedule(config)
+            _intervalsStatusMessage.value = if (config.enabled && config.apiKey.isNotBlank()) {
+                "INTERVALS.ICU SAVED • AUTO EVERY ${config.syncIntervalHours}H"
+            } else {
+                "INTERVALS.ICU CONFIG SAVED"
+            }
         }
     }
 
@@ -102,6 +113,7 @@ class ProfileViewModel @Inject constructor(
             _intervalsStatusMessage.value = "SYNCING INTERVALS.ICU..."
             if (pendingConfig != null) {
                 prefsRepo.saveIntervalsIcuConfig(pendingConfig)
+                applyPeriodicSchedule(pendingConfig)
             }
             val result = intervalsSyncRepo.syncNow()
             _intervalsStatusMessage.value = result.fold(
@@ -112,13 +124,22 @@ class ProfileViewModel @Inject constructor(
         }
     }
 
+    private fun applyPeriodicSchedule(config: IntervalsIcuConfig) {
+        if (config.enabled && config.apiKey.isNotBlank()) {
+            IntervalsIcuSyncWorker.schedulePeriodic(context, config.syncIntervalHours.toLong())
+        } else {
+            IntervalsIcuSyncWorker.cancelPeriodic(context)
+        }
+    }
+
     fun addOrUpdateShoe(
         existingId: String? = null,
         modelName: String,
         stackHeightMm: Int,
         heelDropMm: Int,
         torsionalFeel: TorsionalFeel,
-        initialKm: Double
+        initialKm: Double,
+        maxKm: Double = 600.0
     ) {
         viewModelScope.launch {
             val prev = existingId?.let { footwearDao.getById(it) }
@@ -131,6 +152,7 @@ class ProfileViewModel @Inject constructor(
                     torsionalFeel = torsionalFeel.name,
                     initialKm = initialKm,
                     loggedKm = prev?.loggedKm ?: 0.0,
+                    maxKm = maxKm.coerceAtLeast(100.0),
                     isRetired = prev?.isRetired ?: false,
                     createdAtEpochMs = prev?.createdAtEpochMs ?: System.currentTimeMillis()
                 )

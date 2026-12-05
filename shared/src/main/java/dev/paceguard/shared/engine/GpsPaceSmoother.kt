@@ -6,7 +6,8 @@ data class GpsFix(
     val lat: Double,
     val lon: Double,
     val accuracyMeters: Float,
-    val timestampMs: Long
+    val timestampMs: Long,
+    val speedMps: Float? = null
 )
 
 data class PaceSnapshot(
@@ -18,10 +19,11 @@ data class PaceSnapshot(
 )
 
 /**
- * Rolling-window GPS pace smoother with accuracy and teleport-spike rejection.
+ * Rolling-window GPS pace smoother with accuracy, teleport-spike recovery, and GNSS Doppler fusion.
  */
 class GpsPaceSmoother(
     private val windowMs: Long = 15_000L,
+    private val dopplerWindowMs: Long = 6_000L,
     private val maxAccuracyMeters: Float = 15f,
     private val maxPlausibleSpeedMps: Double = 7.5,
     private val minMovingSpeedMps: Double = 0.5
@@ -32,12 +34,21 @@ class GpsPaceSmoother(
         val deltaMs: Long
     )
 
+    private data class DopplerSample(
+        val timestampMs: Long,
+        val speedMps: Double
+    )
+
     private val segments = ArrayDeque<Segment>()
+    private val dopplerSamples = ArrayDeque<DopplerSample>()
     private var lastAcceptedFix: GpsFix? = null
+    private var pendingReanchorFix: GpsFix? = null
+    private var consecutiveSpikeRejects = 0
     private var cumulativeDistanceMeters = 0.0
     private var acceptedFixes = 0
     private var rejectedFixes = 0
 
+    @Synchronized
     fun onFix(fix: GpsFix): PaceSnapshot {
         if (fix.accuracyMeters <= 0f || fix.accuracyMeters > maxAccuracyMeters) {
             rejectedFixes++
@@ -48,7 +59,10 @@ class GpsPaceSmoother(
         val prev = lastAcceptedFix
         if (prev == null) {
             lastAcceptedFix = fix
+            pendingReanchorFix = null
+            consecutiveSpikeRejects = 0
             acceptedFixes++
+            recordDoppler(fix)
             return currentSnapshot()
         }
 
@@ -64,20 +78,53 @@ class GpsPaceSmoother(
         val segmentSpeedMps = segmentDist / (deltaMs / 1000.0)
 
         if (segmentSpeedMps > maxPlausibleSpeedMps) {
-            // Teleport spike: discard without moving anchor
+            // Check if incoming fixes are mutually consistent to recover from a stale initial anchor
+            val pending = pendingReanchorFix
+            if (pending != null) {
+                val pendingDeltaMs = fix.timestampMs - pending.timestampMs
+                val pendingDist = RunningAnalyticsMath.haversineMeters(
+                    pending.lat, pending.lon, fix.lat, fix.lon
+                )
+                val pendingSpeed = if (pendingDeltaMs > 0L) pendingDist / (pendingDeltaMs / 1000.0) else Double.MAX_VALUE
+                if (pendingSpeed <= maxPlausibleSpeedMps) {
+                    consecutiveSpikeRejects++
+                    pendingReanchorFix = fix
+                } else {
+                    pendingReanchorFix = fix
+                    consecutiveSpikeRejects = 1
+                }
+            } else {
+                pendingReanchorFix = fix
+                consecutiveSpikeRejects = 1
+            }
+
+            if (consecutiveSpikeRejects >= 3) {
+                lastAcceptedFix = fix
+                pendingReanchorFix = null
+                consecutiveSpikeRejects = 0
+                acceptedFixes++
+                recordDoppler(fix)
+                evictExpired(fix.timestampMs)
+                return currentSnapshot()
+            }
+
             rejectedFixes++
             evictExpired(fix.timestampMs)
             return currentSnapshot()
         }
 
         lastAcceptedFix = fix
+        pendingReanchorFix = null
+        consecutiveSpikeRejects = 0
         acceptedFixes++
         cumulativeDistanceMeters += segmentDist
         segments.addLast(Segment(fix.timestampMs, segmentDist, deltaMs))
+        recordDoppler(fix)
         evictExpired(fix.timestampMs)
         return currentSnapshot()
     }
 
+    @Synchronized
     fun currentSnapshot(nowMs: Long? = null): PaceSnapshot {
         if (nowMs != null) {
             evictExpired(nowMs)
@@ -88,7 +135,21 @@ class GpsPaceSmoother(
             totalDist += seg.distanceMeters
             totalDeltaMs += seg.deltaMs
         }
-        val speedMps = if (totalDeltaMs > 0L) totalDist / (totalDeltaMs / 1000.0) else 0.0
+        val haversineSpeedMps = if (totalDeltaMs > 0L) totalDist / (totalDeltaMs / 1000.0) else 0.0
+        val dopplerAvg = if (dopplerSamples.isNotEmpty()) {
+            var sum = 0.0
+            for (s in dopplerSamples) {
+                sum += s.speedMps
+            }
+            sum / dopplerSamples.size
+        } else {
+            null
+        }
+        val speedMps = when {
+            dopplerAvg != null && totalDeltaMs >= 3_000L -> 0.55 * dopplerAvg + 0.45 * haversineSpeedMps
+            dopplerAvg != null -> dopplerAvg
+            else -> haversineSpeedMps
+        }
         val paceSecPerKm = if (speedMps >= minMovingSpeedMps) {
             RunningAnalyticsMath.speedToSecPerKm(speedMps)
         } else {
@@ -103,18 +164,47 @@ class GpsPaceSmoother(
         )
     }
 
+    /**
+     * Clears the active GPS anchor and rolling velocity window without resetting accumulated
+     * distance, preventing pause/resume teleport jumps.
+     */
+    @Synchronized
+    fun clearAnchor() {
+        lastAcceptedFix = null
+        pendingReanchorFix = null
+        consecutiveSpikeRejects = 0
+        segments.clear()
+        dopplerSamples.clear()
+    }
+
+    @Synchronized
     fun reset() {
         segments.clear()
+        dopplerSamples.clear()
         lastAcceptedFix = null
+        pendingReanchorFix = null
+        consecutiveSpikeRejects = 0
         cumulativeDistanceMeters = 0.0
         acceptedFixes = 0
         rejectedFixes = 0
+    }
+
+    private fun recordDoppler(fix: GpsFix) {
+        val rawSpeed = fix.speedMps ?: return
+        val speed = rawSpeed.toDouble()
+        if (speed >= 0.0 && speed <= maxPlausibleSpeedMps) {
+            dopplerSamples.addLast(DopplerSample(fix.timestampMs, speed))
+        }
     }
 
     private fun evictExpired(nowMs: Long) {
         val cutoff = nowMs - windowMs
         while (segments.isNotEmpty() && segments.first().timestampMs < cutoff) {
             segments.removeFirst()
+        }
+        val dopplerCutoff = nowMs - dopplerWindowMs
+        while (dopplerSamples.isNotEmpty() && dopplerSamples.first().timestampMs < dopplerCutoff) {
+            dopplerSamples.removeFirst()
         }
     }
 }

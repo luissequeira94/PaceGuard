@@ -15,6 +15,7 @@ import dev.paceguard.app.data.local.RunSessionEntity
 import dev.paceguard.app.data.prefs.AthletePreferencesRepository
 import dev.paceguard.app.health.HealthConnectManager
 import dev.paceguard.app.health.RunDeduplicator
+import dev.paceguard.app.widget.PaceGuardWidgetUpdater
 import dev.paceguard.shared.engine.RunningAnalyticsMath
 import dev.paceguard.shared.model.RunMode
 import dev.paceguard.shared.model.SessionUploadEnvelope
@@ -132,6 +133,7 @@ class MobileWearableListenerService : WearableListenerService() {
             // Also try incremental HC sync in case OHealth just pushed
             runCatching { healthConnectManager.syncIncremental() }
         }
+        PaceGuardWidgetUpdater.requestRefreshAsync(applicationContext)
     }
 
     private suspend fun persistAndWriteStandalone(bundle: StandaloneSessionBundle) {
@@ -190,6 +192,7 @@ class MobileWearableListenerService : WearableListenerService() {
             incoming
         }
         runSessionDao.upsert(finalEntity)
+        PaceGuardWidgetUpdater.requestRefreshAsync(applicationContext)
     }
 
     override fun onDestroy() {

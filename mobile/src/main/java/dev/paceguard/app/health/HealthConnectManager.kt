@@ -93,6 +93,7 @@ class HealthConnectManager @Inject constructor(
         )
 
         val HISTORY_PERMISSION: String = HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
+        val BACKGROUND_READ_PERMISSION: String = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
 
         val WRITE_PERMISSIONS: Set<String> = setOf(
             HealthPermission.getWritePermission(ExerciseSessionRecord::class),
@@ -104,7 +105,7 @@ class HealthConnectManager @Inject constructor(
         )
 
         val ALL_REQUESTABLE_PERMISSIONS: Set<String> =
-            CORE_READ_PERMISSIONS + WRITE_PERMISSIONS + HISTORY_PERMISSION
+            CORE_READ_PERMISSIONS + WRITE_PERMISSIONS + HISTORY_PERMISSION + BACKGROUND_READ_PERMISSION
     }
 
     fun checkAvailability(): HcAvailability {
@@ -220,6 +221,7 @@ class HealthConnectManager @Inject constructor(
         if (needsRepair) {
             prefsRepo.setHcSyncRepairVersion(CURRENT_SYNC_REPAIR_VERSION)
         }
+        prefsRepo.setLastHcSyncMs(System.currentTimeMillis())
 
         val label = when {
             needsRepair -> "REPAIRED & SYNCED $imported RUNS"

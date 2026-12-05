@@ -100,6 +100,7 @@ fun WatchHubScreen(viewModel: WatchHubViewModel) {
             InstrumentCard {
                 ReadinessRow("HEALTH CONNECT PROVIDER", readiness.hcAvailable)
                 ReadinessRow("HEALTH CONNECT READ SCOPES", readiness.hcReadGranted)
+                ReadinessRow("HEALTH CONNECT BACKGROUND SYNC", readiness.hcBackgroundGranted)
                 ReadinessRow("HEALTH CONNECT WRITE SCOPES", readiness.hcWriteGranted)
                 ReadinessRow("PHONE BATTERY UNRESTRICTED", readiness.batteryUnrestricted)
                 if (!readiness.batteryUnrestricted) {
