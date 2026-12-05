@@ -6,6 +6,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.paceguard.app.data.local.WorkoutDao
 import dev.paceguard.app.data.local.WorkoutEntity
 import dev.paceguard.app.data.prefs.AthletePreferencesRepository
+import dev.paceguard.app.data.prefs.IntervalsIcuConfig
+import dev.paceguard.app.intervals.IntervalsIcuSyncRepository
 import dev.paceguard.app.wearsync.WatchSyncRepository
 import dev.paceguard.app.wearsync.WatchSyncStatus
 import dev.paceguard.shared.model.BlockTrigger
@@ -30,6 +32,7 @@ class WorkoutsViewModel @Inject constructor(
     private val workoutDao: WorkoutDao,
     private val prefsRepo: AthletePreferencesRepository,
     private val watchSyncRepository: WatchSyncRepository,
+    private val intervalsSyncRepo: IntervalsIcuSyncRepository,
     private val json: Json
 ) : ViewModel() {
 
@@ -42,6 +45,12 @@ class WorkoutsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val watchStatus: StateFlow<WatchSyncStatus> = watchSyncRepository.status
+
+    val intervalsConfig: StateFlow<IntervalsIcuConfig> = prefsRepo.intervalsIcuConfigFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), IntervalsIcuConfig())
+
+    private val _isSyncingIntervals = MutableStateFlow(false)
+    val isSyncingIntervals: StateFlow<Boolean> = _isSyncingIntervals.asStateFlow()
 
     private val _pushMessage = MutableStateFlow<String?>(null)
     val pushMessage: StateFlow<String?> = _pushMessage.asStateFlow()
@@ -109,7 +118,10 @@ class WorkoutsViewModel @Inject constructor(
                     name = updated.name,
                     planJson = json.encodeToString(updated),
                     updatedAtEpochMs = now,
-                    isStarterTemplate = false
+                    isStarterTemplate = false,
+                    scheduledDateIso = updated.scheduledDateIso,
+                    externalSource = updated.externalSource,
+                    externalId = updated.externalId
                 )
             )
         }
@@ -139,6 +151,20 @@ class WorkoutsViewModel @Inject constructor(
                 },
                 onFailure = { "SYNC FAILED" }
             )
+        }
+    }
+
+    fun syncIntervalsNow() {
+        if (_isSyncingIntervals.value) return
+        viewModelScope.launch {
+            _isSyncingIntervals.value = true
+            _pushMessage.value = "SYNCING INTERVALS.ICU..."
+            val result = intervalsSyncRepo.syncNow()
+            _pushMessage.value = result.fold(
+                onSuccess = { it.summary },
+                onFailure = { "INTERVALS SYNC FAILED: ${it.message ?: "ERROR"}" }
+            )
+            _isSyncingIntervals.value = false
         }
     }
 

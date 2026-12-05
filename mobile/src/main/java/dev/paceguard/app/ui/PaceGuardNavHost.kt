@@ -20,7 +20,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -35,6 +38,7 @@ import dev.paceguard.app.ui.runs.RunsScreen
 import dev.paceguard.app.ui.runs.RunsViewModel
 import dev.paceguard.app.ui.theme.PaceGuardColors
 import dev.paceguard.app.ui.theme.PaceGuardType
+import dev.paceguard.app.ui.theme.cappedFontSize
 import dev.paceguard.app.ui.watch.WatchHubScreen
 import dev.paceguard.app.ui.watch.WatchHubViewModel
 import dev.paceguard.app.ui.workouts.WorkoutEditorScreen
@@ -88,8 +92,14 @@ fun PaceGuardNavHost() {
                                     Text(
                                         text = tab.label,
                                         style = PaceGuardType.MetricHeader.copy(
+                                            fontSize = cappedFontSize(11.sp, 1.25f),
+                                            lineHeight = cappedFontSize(14.sp, 1.25f),
+                                            letterSpacing = 0.02.em,
                                             color = if (selected) PaceGuardColors.SignalLime else PaceGuardColors.TextSecondary
-                                        )
+                                        ),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 },
                                 colors = NavigationBarItemDefaults.colors(

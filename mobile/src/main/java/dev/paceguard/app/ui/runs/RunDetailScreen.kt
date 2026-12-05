@@ -44,6 +44,7 @@ import dev.paceguard.app.ui.theme.InstrumentCard
 import dev.paceguard.app.ui.theme.MetricCell
 import dev.paceguard.app.ui.theme.PaceGuardColors
 import dev.paceguard.app.ui.theme.PaceGuardType
+import dev.paceguard.app.ui.theme.ResponsiveGrid
 import dev.paceguard.app.ui.theme.SectionHeader
 import dev.paceguard.app.ui.theme.StatusPill
 import dev.paceguard.app.ui.theme.TacticalOutlinedButton
@@ -120,16 +121,16 @@ fun RunDetailScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
                 TacticalOutlinedButton(text = "BACK", onClick = onBack)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusPill(text = currentRun.sourceAppLabel, color = PaceGuardColors.SignalLime)
-                    StatusPill(text = currentRun.runMode, color = PaceGuardColors.TextSecondary)
-                }
+                Spacer(modifier = Modifier.weight(1f))
+                StatusPill(text = currentRun.sourceAppLabel, color = PaceGuardColors.SignalLime)
+                StatusPill(text = currentRun.runMode, color = PaceGuardColors.TextSecondary)
             }
             Spacer(modifier = Modifier.height(10.dp))
             Text(
@@ -141,59 +142,68 @@ fun RunDetailScreen(
         // Core Telemetry Grid
         item {
             InstrumentCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    MetricCell(
-                        label = "DISTANCE",
-                        value = "%.2f".format(currentRun.distanceMeters / 1000.0),
-                        unit = "KM",
-                        valueStyle = PaceGuardType.NumericCard,
-                        modifier = Modifier.weight(1f)
+                ResponsiveGrid(
+                    normalColumns = 3,
+                    largeFontColumns = 2,
+                    horizontalSpacing = 10.dp,
+                    verticalSpacing = 12.dp,
+                    items = listOf(
+                        { cellMod ->
+                            MetricCell(
+                                label = "DISTANCE",
+                                value = "%.2f".format(currentRun.distanceMeters / 1000.0),
+                                unit = "KM",
+                                valueStyle = PaceGuardType.NumericCard,
+                                modifier = cellMod
+                            )
+                        },
+                        { cellMod ->
+                            MetricCell(
+                                label = "DURATION",
+                                value = RunningAnalyticsMath.formatDuration(durSec),
+                                valueStyle = PaceGuardType.NumericCard,
+                                modifier = cellMod
+                            )
+                        },
+                        { cellMod ->
+                            MetricCell(
+                                label = "AVG PACE",
+                                value = RunningAnalyticsMath.formatPace(currentRun.avgPaceSecPerKm),
+                                unit = "/KM",
+                                valueStyle = PaceGuardType.NumericCard,
+                                modifier = cellMod
+                            )
+                        },
+                        { cellMod ->
+                            MetricCell(
+                                label = "AVG HR",
+                                value = currentRun.avgHrBpm?.toString() ?: "--",
+                                unit = "BPM",
+                                valueColor = PaceGuardColors.Zone2,
+                                valueStyle = PaceGuardType.NumericCard,
+                                modifier = cellMod
+                            )
+                        },
+                        { cellMod ->
+                            MetricCell(
+                                label = "MAX HR",
+                                value = currentRun.maxHrBpm?.toString() ?: "--",
+                                unit = "BPM",
+                                valueStyle = PaceGuardType.NumericCard,
+                                modifier = cellMod
+                            )
+                        },
+                        { cellMod ->
+                            MetricCell(
+                                label = "CADENCE",
+                                value = currentRun.avgCadenceSpm?.toString() ?: "--",
+                                unit = "SPM",
+                                valueStyle = PaceGuardType.NumericCard,
+                                modifier = cellMod
+                            )
+                        }
                     )
-                    MetricCell(
-                        label = "DURATION",
-                        value = RunningAnalyticsMath.formatDuration(durSec),
-                        valueStyle = PaceGuardType.NumericCard,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricCell(
-                        label = "AVG PACE",
-                        value = RunningAnalyticsMath.formatPace(currentRun.avgPaceSecPerKm),
-                        unit = "/KM",
-                        valueStyle = PaceGuardType.NumericCard,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    MetricCell(
-                        label = "AVG HR",
-                        value = currentRun.avgHrBpm?.toString() ?: "--",
-                        unit = "BPM",
-                        valueColor = PaceGuardColors.Zone2,
-                        valueStyle = PaceGuardType.NumericCard,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricCell(
-                        label = "MAX HR",
-                        value = currentRun.maxHrBpm?.toString() ?: "--",
-                        unit = "BPM",
-                        valueStyle = PaceGuardType.NumericCard,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricCell(
-                        label = "CADENCE",
-                        value = currentRun.avgCadenceSpm?.toString() ?: "--",
-                        unit = "SPM",
-                        valueStyle = PaceGuardType.NumericCard,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                )
             }
         }
 
@@ -209,37 +219,46 @@ fun RunDetailScreen(
                     }
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    MetricCell(
-                        label = "EFFICIENCY (EF)",
-                        value = currentRun.efficiencyFactor?.let { "%.2f".format(it) } ?: "--",
-                        valueStyle = PaceGuardType.NumericCard,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricCell(
-                        label = "CARDIAC DRIFT",
-                        value = currentRun.cardiacDriftPct?.let { "%+.1f%%".format(it) } ?: "--",
-                        valueColor = if ((currentRun.cardiacDriftPct ?: 0.0) > 5.0) {
-                            PaceGuardColors.Zone3
-                        } else {
-                            PaceGuardColors.TextPrimary
+                ResponsiveGrid(
+                    normalColumns = 3,
+                    largeFontColumns = 2,
+                    horizontalSpacing = 10.dp,
+                    verticalSpacing = 12.dp,
+                    items = listOf(
+                        { cellMod ->
+                            MetricCell(
+                                label = "EFFICIENCY (EF)",
+                                value = currentRun.efficiencyFactor?.let { "%.2f".format(it) } ?: "--",
+                                valueStyle = PaceGuardType.NumericCard,
+                                modifier = cellMod
+                            )
                         },
-                        valueStyle = PaceGuardType.NumericCard,
-                        modifier = Modifier.weight(1f)
+                        { cellMod ->
+                            MetricCell(
+                                label = "CARDIAC DRIFT",
+                                value = currentRun.cardiacDriftPct?.let { "%+.1f%%".format(it) } ?: "--",
+                                valueColor = if ((currentRun.cardiacDriftPct ?: 0.0) > 5.0) {
+                                    PaceGuardColors.Zone3
+                                } else {
+                                    PaceGuardColors.TextPrimary
+                                },
+                                valueStyle = PaceGuardType.NumericCard,
+                                modifier = cellMod
+                            )
+                        },
+                        { cellMod ->
+                            MetricCell(
+                                label = "EST. STRIDE",
+                                value = currentRun.estimatedStrideMeters?.let { "%.2f".format(it) } ?: "--",
+                                unit = "M",
+                                valueColor = if (overstriding) PaceGuardColors.Zone4 else PaceGuardColors.TextPrimary,
+                                valueStyle = PaceGuardType.NumericCard,
+                                modifier = cellMod
+                            )
+                        }
                     )
-                    MetricCell(
-                        label = "EST. STRIDE",
-                        value = currentRun.estimatedStrideMeters?.let { "%.2f".format(it) } ?: "--",
-                        unit = "M",
-                        valueColor = if (overstriding) PaceGuardColors.Zone4 else PaceGuardColors.TextPrimary,
-                        valueStyle = PaceGuardType.NumericCard,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
+                )
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "CONFIGURED STRIDE CEILING ${"%.2f".format(profile.strideLengthCeilingMeters)} M",
                     style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextMuted)
@@ -326,30 +345,35 @@ fun RunDetailScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(text = "RPE (1–10)", style = PaceGuardType.MetricHeader)
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    (1..10).forEach { value ->
-                        val active = selectedRpe == value
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { selectedRpe = if (active) null else value },
-                            shape = RoundedCornerShape(4.dp),
-                            color = if (active) PaceGuardColors.SignalLime else PaceGuardColors.ElevatedSurface,
-                            border = BorderStroke(1.dp, PaceGuardColors.HairlineBorder)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (1..10).chunked(5).forEach { rowValues ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Box(
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = value.toString(),
-                                    style = PaceGuardType.NumericSmall.copy(
-                                        color = if (active) PaceGuardColors.SignalLimeInk else PaceGuardColors.TextPrimary
-                                    )
-                                )
+                            rowValues.forEach { value ->
+                                val active = selectedRpe == value
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { selectedRpe = if (active) null else value },
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = if (active) PaceGuardColors.SignalLime else PaceGuardColors.ElevatedSurface,
+                                    border = BorderStroke(1.dp, PaceGuardColors.HairlineBorder)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = value.toString(),
+                                            maxLines = 1,
+                                            style = PaceGuardType.NumericSmall.copy(
+                                                color = if (active) PaceGuardColors.SignalLimeInk else PaceGuardColors.TextPrimary
+                                            )
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

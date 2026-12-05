@@ -12,6 +12,8 @@ import dev.paceguard.app.data.local.PaceGuardDatabase
 import dev.paceguard.app.data.local.PendingSidecarLogDao
 import dev.paceguard.app.data.local.RunSessionDao
 import dev.paceguard.app.data.local.WorkoutDao
+import dev.paceguard.app.intervals.HttpIntervalsIcuApiClient
+import dev.paceguard.app.intervals.IntervalsIcuApiClient
 import kotlinx.serialization.json.Json
 import javax.inject.Singleton
 
@@ -23,6 +25,7 @@ object MobileModule {
     @Singleton
     fun provideJson(): Json = Json {
         ignoreUnknownKeys = true
+        coerceInputValues = true
         encodeDefaults = true
         isLenient = true
     }
@@ -35,7 +38,7 @@ object MobileModule {
             PaceGuardDatabase::class.java,
             "paceguard_mobile.db"
         )
-            .addMigrations(PaceGuardDatabase.MIGRATION_1_2)
+            .addMigrations(PaceGuardDatabase.MIGRATION_1_2, PaceGuardDatabase.MIGRATION_2_3)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 
@@ -50,4 +53,9 @@ object MobileModule {
 
     @Provides
     fun providePendingSidecarLogDao(db: PaceGuardDatabase): PendingSidecarLogDao = db.pendingSidecarLogDao()
+
+    @Provides
+    @Singleton
+    fun provideIntervalsIcuApiClient(json: Json): IntervalsIcuApiClient =
+        HttpIntervalsIcuApiClient(json)
 }

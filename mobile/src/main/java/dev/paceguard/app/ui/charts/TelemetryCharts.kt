@@ -5,10 +5,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +29,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import dev.paceguard.app.ui.theme.PaceGuardColors
 import dev.paceguard.app.ui.theme.PaceGuardType
+import dev.paceguard.app.ui.theme.isExtraLargeFontScale
 import dev.paceguard.shared.engine.RunningAnalyticsMath
 import dev.paceguard.shared.engine.ZoneTimeSlice
 import dev.paceguard.shared.model.HrSample
@@ -72,37 +76,69 @@ fun HrZoneDistributionBar(
 
         if (!compact) {
             Spacer(modifier = Modifier.height(10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            val extraLarge = isExtraLargeFontScale()
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 slices.forEach { slice ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .background(
-                                        PaceGuardColors.zoneColor(slice.zone),
-                                        RoundedCornerShape(1.dp)
-                                    )
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                    if (extraLarge) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .background(
+                                            PaceGuardColors.zoneColor(slice.zone),
+                                            RoundedCornerShape(1.dp)
+                                        )
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Z${slice.zone} ${slice.label}",
+                                    style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary)
+                                )
+                            }
                             Text(
-                                text = "Z${slice.zone} ${slice.label}",
-                                style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary)
+                                text = "${RunningAnalyticsMath.formatDuration(slice.durationSec)}  (${"%4.1f%%".format(slice.percentage)})",
+                                style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary),
+                                modifier = Modifier.padding(start = 16.dp)
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(
-                                text = RunningAnalyticsMath.formatDuration(slice.durationSec),
-                                style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary)
-                            )
-                            Text(
-                                text = "%4.1f%%".format(slice.percentage),
-                                style = PaceGuardType.NumericSmall
-                            )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .background(
+                                            PaceGuardColors.zoneColor(slice.zone),
+                                            RoundedCornerShape(1.dp)
+                                        )
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Z${slice.zone} ${slice.label}",
+                                    style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary)
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = RunningAnalyticsMath.formatDuration(slice.durationSec),
+                                    style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary)
+                                )
+                                Text(
+                                    text = "%4.1f%%".format(slice.percentage),
+                                    style = PaceGuardType.NumericSmall
+                                )
+                            }
                         }
                     }
                 }
@@ -111,6 +147,7 @@ fun HrZoneDistributionBar(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PaceHrDualSparkline(
     hrSeries: List<HrSample>,
@@ -126,13 +163,15 @@ fun PaceHrDualSparkline(
     val maxSpd = (speedValues.maxOrNull() ?: 4.0f).coerceAtLeast(minSpd + 0.5f)
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = "PACE (LIME) // HR (CYAN)",
-                style = PaceGuardType.MetricHeader
+                style = PaceGuardType.MetricHeader,
+                modifier = Modifier.weight(1f, fill = true)
             )
             Text(
                 text = if (hrValues.isNotEmpty()) {
@@ -201,6 +240,7 @@ fun PaceHrDualSparkline(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun IntervalSplitBarChart(
     splits: List<SplitRecord>,
@@ -227,13 +267,15 @@ fun IntervalSplitBarChart(
             } ?: 0.2f
 
             Column {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
                         text = "#${split.blockIndex + 1} ${split.blockLabel}",
-                        style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary)
+                        style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary),
+                        modifier = Modifier.weight(1f, fill = true)
                     )
                     Text(
                         text = "${RunningAnalyticsMath.formatPace(split.avgPaceSecPerKm)} /KM  |  ${split.avgHrBpm ?: "--"} BPM  |  ${RunningAnalyticsMath.formatDuration(durSec)}",

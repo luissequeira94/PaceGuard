@@ -15,6 +15,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 
 @Preview(showBackground = true, backgroundColor = 0xFF0B0D10)
+@Preview(name = "Small Font 0.85x", showBackground = true, backgroundColor = 0xFF0B0D10, fontScale = 0.85f)
+@Preview(name = "Large Font 1.75x", showBackground = true, backgroundColor = 0xFF0B0D10, fontScale = 1.75f)
 @Composable
 fun MobileInstrumentPreview() {
     PaceGuardTheme {

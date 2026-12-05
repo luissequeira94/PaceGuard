@@ -18,7 +18,10 @@ data class WorkoutEntity(
     val name: String,
     val planJson: String,
     val updatedAtEpochMs: Long,
-    val isStarterTemplate: Boolean = false
+    val isStarterTemplate: Boolean = false,
+    val scheduledDateIso: String? = null,
+    val externalSource: String? = null,
+    val externalId: String? = null
 )
 
 @Entity(tableName = "footwear")
@@ -96,6 +99,9 @@ interface WorkoutDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(entities: List<WorkoutEntity>)
 
+    @Query("SELECT * FROM workouts WHERE externalSource = :source")
+    suspend fun getByExternalSource(source: String): List<WorkoutEntity>
+
     @Query("DELETE FROM workouts WHERE id = :id")
     suspend fun deleteById(id: String)
 }
@@ -170,7 +176,7 @@ interface PendingSidecarLogDao {
         RunSessionEntity::class,
         PendingSidecarLogEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class PaceGuardDatabase : RoomDatabase() {
@@ -185,6 +191,14 @@ abstract class PaceGuardDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE run_sessions ADD COLUMN activeDurationSec INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE run_sessions ADD COLUMN sourcePackage TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE run_sessions ADD COLUMN linkedHcIdsCsv TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE workouts ADD COLUMN scheduledDateIso TEXT")
+                db.execSQL("ALTER TABLE workouts ADD COLUMN externalSource TEXT")
+                db.execSQL("ALTER TABLE workouts ADD COLUMN externalId TEXT")
             }
         }
     }

@@ -6,6 +6,8 @@ import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.paceguard.app.ui.theme.AdaptiveButtonPair
 import dev.paceguard.app.ui.theme.InstrumentCard
 import dev.paceguard.app.ui.theme.PaceGuardColors
 import dev.paceguard.app.ui.theme.PaceGuardType
@@ -29,6 +32,7 @@ import dev.paceguard.app.ui.theme.SectionHeader
 import dev.paceguard.app.ui.theme.StatusPill
 import dev.paceguard.app.ui.theme.TacticalOutlinedButton
 import dev.paceguard.app.ui.theme.TacticalPrimaryButton
+import dev.paceguard.app.ui.theme.isExtraLargeFontScale
 
 @Composable
 fun WatchHubScreen(viewModel: WatchHubViewModel) {
@@ -61,20 +65,22 @@ fun WatchHubScreen(viewModel: WatchHubViewModel) {
                     style = PaceGuardType.MaterialTypography.titleMedium
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TacticalPrimaryButton(
-                        text = "PUSH PROFILE + WORKOUTS",
-                        onClick = { viewModel.pushAllToWatch() },
-                        modifier = Modifier.weight(1f)
-                    )
-                    TacticalOutlinedButton(
-                        text = "PING",
-                        onClick = { viewModel.pingWatch() }
-                    )
-                }
+                AdaptiveButtonPair(
+                    first = { btnMod ->
+                        TacticalPrimaryButton(
+                            text = "PUSH PROFILE + WORKOUTS",
+                            onClick = { viewModel.pushAllToWatch() },
+                            modifier = btnMod
+                        )
+                    },
+                    second = { btnMod ->
+                        TacticalOutlinedButton(
+                            text = "PING WATCH",
+                            onClick = { viewModel.pingWatch() },
+                            modifier = btnMod
+                        )
+                    }
+                )
                 if (statusMsg != null) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -113,57 +119,48 @@ fun WatchHubScreen(viewModel: WatchHubViewModel) {
                 }
             }
         }
-
-        item {
-            SectionHeader(title = "SIDECAR & ONEPLUS WATCH 3 CHECKLIST")
-            Spacer(modifier = Modifier.height(8.dp))
-            InstrumentCard {
-                ChecklistBullet("01", "ON WATCH: SET PACEGUARD LOCATION PERMISSION TO ALLOW ALL THE TIME.")
-                ChecklistBullet("02", "ON WATCH: ALLOW BODY SENSORS / HEART RATE ACCESS.")
-                ChecklistBullet("03", "ON WATCH: SET BATTERY OPTIMIZATION TO UNRESTRICTED.")
-                ChecklistBullet("04", "ON WATCH: DISABLE AUTO-LAUNCH MEDIA CONTROLS SO SPOTIFY DUCKING NEVER COVERS PACEGUARD.")
-                ChecklistBullet("05", "IN OHEALTH PHONE APP: ENABLE GOOGLE HEALTH CONNECT SYNC.")
-                ChecklistBullet("06", "RUN FLOW: START OHEALTH OUTDOOR RUN FIRST -> OPEN PACEGUARD IN SIDECAR MODE.")
-            }
-        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReadinessRow(label: String, ok: Boolean) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 5.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary)
-        )
-        StatusPill(
-            text = if (ok) "PASS" else "ACTION NEEDED",
-            color = if (ok) PaceGuardColors.SignalLime else PaceGuardColors.Zone3
-        )
-    }
-}
-
-@Composable
-private fun ChecklistBullet(index: String, text: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            text = index,
-            style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.SignalLime)
-        )
-        Text(
-            text = text,
-            style = PaceGuardType.MaterialTypography.bodySmall.copy(color = PaceGuardColors.TextPrimary)
-        )
+    if (isExtraLargeFontScale()) {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary),
+                modifier = Modifier.fillMaxWidth()
+            )
+            StatusPill(
+                text = if (ok) "PASS" else "ACTION NEEDED",
+                color = if (ok) PaceGuardColors.SignalLime else PaceGuardColors.Zone3
+            )
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary),
+                modifier = Modifier.weight(1f)
+            )
+            StatusPill(
+                text = if (ok) "PASS" else "ACTION NEEDED",
+                color = if (ok) PaceGuardColors.SignalLime else PaceGuardColors.Zone3
+            )
+        }
     }
 }

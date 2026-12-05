@@ -4,8 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,10 +16,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.paceguard.app.ui.theme.AdaptiveButtonPair
 import dev.paceguard.app.ui.theme.InstrumentCard
 import dev.paceguard.app.ui.theme.PaceGuardColors
 import dev.paceguard.app.ui.theme.PaceGuardType
@@ -28,7 +32,11 @@ import dev.paceguard.app.ui.theme.TacticalOutlinedButton
 import dev.paceguard.app.ui.theme.TacticalPrimaryButton
 import dev.paceguard.shared.engine.WorkoutFlattener
 import dev.paceguard.shared.model.BlockTrigger
+import dev.paceguard.shared.model.SOURCE_INTERVALS_ICU
 import dev.paceguard.shared.model.WorkoutPlan
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Composable
 fun WorkoutsScreen(
@@ -38,6 +46,19 @@ fun WorkoutsScreen(
     val workouts by viewModel.workouts.collectAsStateWithLifecycle()
     val watchStatus by viewModel.watchStatus.collectAsStateWithLifecycle()
     val pushMessage by viewModel.pushMessage.collectAsStateWithLifecycle()
+    val intervalsConfig by viewModel.intervalsConfig.collectAsStateWithLifecycle()
+    val isSyncingIntervals by viewModel.isSyncingIntervals.collectAsStateWithLifecycle()
+
+    val todayIso = remember { LocalDate.now().toString() }
+    val tomorrowIso = remember { LocalDate.now().plusDays(1).toString() }
+
+    val scheduledWorkouts = remember(workouts) {
+        workouts.filter { !it.scheduledDateIso.isNullOrBlank() }
+            .sortedBy { it.scheduledDateIso }
+    }
+    val libraryWorkouts = remember(workouts) {
+        workouts.filter { it.scheduledDateIso.isNullOrBlank() }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -58,20 +79,33 @@ fun WorkoutsScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
             InstrumentCard(elevated = true) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TacticalPrimaryButton(
-                        text = "PUSH TO WATCH",
-                        onClick = { viewModel.pushToWatch() },
-                        modifier = Modifier.weight(1f)
-                    )
+                AdaptiveButtonPair(
+                    first = { btnMod ->
+                        TacticalPrimaryButton(
+                            text = "PUSH TO WATCH",
+                            onClick = { viewModel.pushToWatch() },
+                            modifier = btnMod
+                        )
+                    },
+                    second = { btnMod ->
+                        TacticalOutlinedButton(
+                            text = "NEW WORKOUT",
+                            onClick = { onEditWorkout("new") },
+                            modifier = btnMod,
+                            borderColor = PaceGuardColors.SignalLime,
+                            contentColor = PaceGuardColors.SignalLime
+                        )
+                    }
+                )
+                if (intervalsConfig.apiKey.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
                     TacticalOutlinedButton(
-                        text = "NEW WORKOUT",
-                        onClick = { onEditWorkout("new") },
-                        borderColor = PaceGuardColors.SignalLime,
-                        contentColor = PaceGuardColors.SignalLime
+                        text = if (isSyncingIntervals) "SYNCING INTERVALS.ICU..." else "SYNC INTERVALS.ICU",
+                        enabled = !isSyncingIntervals,
+                        onClick = { viewModel.syncIntervalsNow() },
+                        modifier = Modifier.fillMaxWidth(),
+                        borderColor = PaceGuardColors.Zone2,
+                        contentColor = PaceGuardColors.Zone2
                     )
                 }
                 if (pushMessage != null) {
@@ -84,14 +118,34 @@ fun WorkoutsScreen(
             }
         }
 
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            SectionHeader(title = "WORKOUT LIBRARY (${workouts.size})")
+        if (scheduledWorkouts.isNotEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(4.dp))
+                SectionHeader(title = "TRAINING SCHEDULE (${scheduledWorkouts.size})")
+            }
+
+            items(scheduledWorkouts, key = { "sched_${it.id}" }) { plan ->
+                val isToday = plan.scheduledDateIso == todayIso
+                WorkoutPlanCard(
+                    plan = plan,
+                    scheduleBadge = formatScheduleBadge(plan.scheduledDateIso, todayIso, tomorrowIso),
+                    highlightToday = isToday,
+                    onEdit = { onEditWorkout(plan.id) },
+                    onDelete = { viewModel.deleteWorkout(plan.id) }
+                )
+            }
         }
 
-        items(workouts, key = { it.id }) { plan ->
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            SectionHeader(title = "WORKOUT LIBRARY (${libraryWorkouts.size})")
+        }
+
+        items(libraryWorkouts, key = { "lib_${it.id}" }) { plan ->
             WorkoutPlanCard(
                 plan = plan,
+                scheduleBadge = null,
+                highlightToday = false,
                 onEdit = { onEditWorkout(plan.id) },
                 onDelete = { viewModel.deleteWorkout(plan.id) }
             )
@@ -99,9 +153,12 @@ fun WorkoutsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WorkoutPlanCard(
     plan: WorkoutPlan,
+    scheduleBadge: String?,
+    highlightToday: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -115,23 +172,46 @@ private fun WorkoutPlanCard(
     val hasOpen = flattened.any { it.block.trigger is BlockTrigger.OpenTrigger }
 
     InstrumentCard(
-        modifier = Modifier.clickable(onClick = onEdit)
+        modifier = Modifier.clickable(onClick = onEdit),
+        borderColor = if (highlightToday) PaceGuardColors.SignalLime else PaceGuardColors.HairlineBorder
     ) {
-        Row(
+        if (scheduleBadge != null || plan.externalSource == SOURCE_INTERVALS_ICU) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (scheduleBadge != null) {
+                    StatusPill(
+                        text = scheduleBadge,
+                        color = if (highlightToday) PaceGuardColors.SignalLime else PaceGuardColors.Zone2
+                    )
+                }
+                if (plan.externalSource == SOURCE_INTERVALS_ICU) {
+                    StatusPill(text = "INTERVALS.ICU", color = PaceGuardColors.TextSecondary)
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f, fill = true)) {
                 Text(
                     text = plan.name.uppercase(),
                     style = PaceGuardType.MaterialTypography.titleMedium
                 )
                 if (plan.description.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = plan.description,
-                        style = PaceGuardType.MaterialTypography.bodySmall
+                        style = PaceGuardType.MaterialTypography.bodySmall,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -139,10 +219,11 @@ private fun WorkoutPlanCard(
         }
 
         Spacer(modifier = Modifier.height(10.dp))
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
         ) {
             val summary = buildString {
                 if (totalTimedSec > 0L) append("${totalTimedSec / 60}M TIMED")
@@ -154,16 +235,25 @@ private fun WorkoutPlanCard(
             }
             Text(
                 text = summary,
-                style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary)
+                style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary),
+                modifier = Modifier.weight(1f, fill = true)
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TacticalOutlinedButton(text = "EDIT", onClick = onEdit)
-                TacticalOutlinedButton(
-                    text = "DEL",
-                    onClick = onDelete,
-                    contentColor = PaceGuardColors.Zone5
-                )
-            }
+            TacticalOutlinedButton(text = "EDIT", onClick = onEdit)
+            TacticalOutlinedButton(
+                text = "DEL",
+                onClick = onDelete,
+                contentColor = PaceGuardColors.Zone5
+            )
         }
     }
+}
+
+private fun formatScheduleBadge(iso: String?, todayIso: String, tomorrowIso: String): String? {
+    if (iso.isNullOrBlank()) return null
+    if (iso == todayIso) return "TODAY • $iso"
+    if (iso == tomorrowIso) return "TOMORROW • $iso"
+    return runCatching {
+        val date = LocalDate.parse(iso)
+        date.format(DateTimeFormatter.ofPattern("EEE dd MMM", Locale.getDefault())).uppercase()
+    }.getOrElse { iso }
 }

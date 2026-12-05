@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,10 +31,12 @@ import dev.paceguard.app.data.local.RunSessionEntity
 import dev.paceguard.app.health.HcAvailability
 import dev.paceguard.app.health.HealthConnectManager
 import dev.paceguard.app.ui.charts.HrZoneDistributionBar
+import dev.paceguard.app.ui.theme.AdaptiveButtonPair
 import dev.paceguard.app.ui.theme.InstrumentCard
 import dev.paceguard.app.ui.theme.MetricCell
 import dev.paceguard.app.ui.theme.PaceGuardColors
 import dev.paceguard.app.ui.theme.PaceGuardType
+import dev.paceguard.app.ui.theme.ResponsiveGrid
 import dev.paceguard.app.ui.theme.SectionHeader
 import dev.paceguard.app.ui.theme.StatusPill
 import dev.paceguard.app.ui.theme.TacticalOutlinedButton
@@ -128,35 +132,36 @@ fun RunsScreen(
                                 style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary)
                             )
                             Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (coreReadMissing || writeMissing) {
-                                    TacticalOutlinedButton(
-                                        text = "GRANT",
-                                        onClick = {
-                                            permissionLauncher.launch(HealthConnectManager.ALL_REQUESTABLE_PERMISSIONS)
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        borderColor = PaceGuardColors.SignalLime,
-                                        contentColor = PaceGuardColors.SignalLime
-                                    )
-                                } else {
-                                    TacticalOutlinedButton(
-                                        text = "RE-SYNC",
+                            AdaptiveButtonPair(
+                                first = { btnMod ->
+                                    if (coreReadMissing || writeMissing) {
+                                        TacticalOutlinedButton(
+                                            text = "GRANT",
+                                            onClick = {
+                                                permissionLauncher.launch(HealthConnectManager.ALL_REQUESTABLE_PERMISSIONS)
+                                            },
+                                            modifier = btnMod,
+                                            borderColor = PaceGuardColors.SignalLime,
+                                            contentColor = PaceGuardColors.SignalLime
+                                        )
+                                    } else {
+                                        TacticalOutlinedButton(
+                                            text = "RE-SYNC",
+                                            enabled = !uiState.isSyncing,
+                                            onClick = { viewModel.syncNow(forceFullResync = true) },
+                                            modifier = btnMod
+                                        )
+                                    }
+                                },
+                                second = { btnMod ->
+                                    TacticalPrimaryButton(
+                                        text = if (uiState.isSyncing) "SYNC..." else "SYNC",
                                         enabled = !uiState.isSyncing,
-                                        onClick = { viewModel.syncNow(forceFullResync = true) },
-                                        modifier = Modifier.weight(1f)
+                                        onClick = { viewModel.syncNow() },
+                                        modifier = btnMod
                                     )
                                 }
-                                TacticalPrimaryButton(
-                                    text = if (uiState.isSyncing) "SYNC..." else "SYNC",
-                                    enabled = !uiState.isSyncing,
-                                    onClick = { viewModel.syncNow() },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
+                            )
                         }
                     }
                 }
@@ -196,6 +201,7 @@ fun RunsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RunFeedCard(
     run: RunSessionEntity,
@@ -213,31 +219,30 @@ private fun RunFeedCard(
     InstrumentCard(
         modifier = Modifier.clickable(onClick = onClick)
     ) {
-        // Row 1: Timestamp + Source / Merge badges (never collides with workout title)
-        Row(
+        // Row 1: Timestamp + Source / Merge badges (wraps cleanly at large font sizes)
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = dateFmt.format(Date(run.startEpochMs)).uppercase(),
                 style = PaceGuardType.MetricHeader,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f, fill = true)
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StatusPill(
-                    text = run.sourceAppLabel,
-                    color = if (run.sourceAppLabel.contains("PaceGuard")) {
-                        PaceGuardColors.SignalLime
-                    } else {
-                        PaceGuardColors.TextSecondary
-                    }
-                )
-                if (run.sidecarSessionId != null && !run.sourceAppLabel.contains("PaceGuard")) {
-                    StatusPill(text = "MERGED", color = PaceGuardColors.Zone2)
+            StatusPill(
+                text = run.sourceAppLabel,
+                color = if (run.sourceAppLabel.contains("PaceGuard")) {
+                    PaceGuardColors.SignalLime
+                } else {
+                    PaceGuardColors.TextSecondary
                 }
+            )
+            if (run.sidecarSessionId != null && !run.sourceAppLabel.contains("PaceGuard")) {
+                StatusPill(text = "MERGED", color = PaceGuardColors.Zone2)
             }
         }
 
@@ -255,48 +260,51 @@ private fun RunFeedCard(
         HorizontalDivider(thickness = 1.dp, color = PaceGuardColors.HairlineBorder)
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Row 3 & 4: Clean 2x2 weighted grid (prevents overlap even on long h:mm:ss or >10km runs)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            MetricCell(
-                label = "DISTANCE",
-                value = "%.2f".format(run.distanceMeters / 1000.0),
-                unit = "KM",
-                valueStyle = PaceGuardType.NumericCard,
-                modifier = Modifier.weight(1f)
+        // Row 3 & 4: Responsive metric grid (2 columns normally, 1 column at extra-large font)
+        ResponsiveGrid(
+            normalColumns = 2,
+            largeFontColumns = 2,
+            horizontalSpacing = 12.dp,
+            verticalSpacing = 10.dp,
+            items = listOf(
+                { cellMod ->
+                    MetricCell(
+                        label = "DISTANCE",
+                        value = "%.2f".format(run.distanceMeters / 1000.0),
+                        unit = "KM",
+                        valueStyle = PaceGuardType.NumericCard,
+                        modifier = cellMod
+                    )
+                },
+                { cellMod ->
+                    MetricCell(
+                        label = "ACTIVE TIME",
+                        value = RunningAnalyticsMath.formatDuration(durSec),
+                        valueStyle = PaceGuardType.NumericCard,
+                        modifier = cellMod
+                    )
+                },
+                { cellMod ->
+                    MetricCell(
+                        label = "AVG PACE",
+                        value = RunningAnalyticsMath.formatPace(run.avgPaceSecPerKm),
+                        unit = "/KM",
+                        valueStyle = PaceGuardType.NumericCard,
+                        modifier = cellMod
+                    )
+                },
+                { cellMod ->
+                    MetricCell(
+                        label = "AVG HR",
+                        value = run.avgHrBpm?.toString() ?: "--",
+                        unit = "BPM",
+                        valueColor = PaceGuardColors.zoneColor(dominantZone),
+                        valueStyle = PaceGuardType.NumericCard,
+                        modifier = cellMod
+                    )
+                }
             )
-            MetricCell(
-                label = "ACTIVE TIME",
-                value = RunningAnalyticsMath.formatDuration(durSec),
-                valueStyle = PaceGuardType.NumericCard,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            MetricCell(
-                label = "AVG PACE",
-                value = RunningAnalyticsMath.formatPace(run.avgPaceSecPerKm),
-                unit = "/KM",
-                valueStyle = PaceGuardType.NumericCard,
-                modifier = Modifier.weight(1f)
-            )
-            MetricCell(
-                label = "AVG HR",
-                value = run.avgHrBpm?.toString() ?: "--",
-                unit = "BPM",
-                valueColor = PaceGuardColors.zoneColor(dominantZone),
-                valueStyle = PaceGuardType.NumericCard,
-                modifier = Modifier.weight(1f)
-            )
-        }
+        )
 
         if (run.avgCadenceSpm != null || run.efficiencyFactor != null) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -308,7 +316,7 @@ private fun RunFeedCard(
             Text(
                 text = metaParts.joinToString("  //  "),
                 style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary),
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }

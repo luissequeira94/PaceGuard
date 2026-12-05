@@ -7,13 +7,17 @@ import dev.paceguard.app.data.local.FootwearDao
 import dev.paceguard.app.data.local.FootwearEntity
 import dev.paceguard.app.data.prefs.AthletePreferencesRepository
 import dev.paceguard.app.data.prefs.ByokConfig
+import dev.paceguard.app.data.prefs.IntervalsIcuConfig
+import dev.paceguard.app.intervals.IntervalsIcuSyncRepository
 import dev.paceguard.shared.engine.HeartRateZoneCalculator
 import dev.paceguard.shared.model.AlertRules
 import dev.paceguard.shared.model.AthleteProfile
 import dev.paceguard.shared.model.HeartRateZones
 import dev.paceguard.shared.model.TorsionalFeel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -22,7 +26,8 @@ import javax.inject.Inject
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
     private val prefsRepo: AthletePreferencesRepository,
-    private val footwearDao: FootwearDao
+    private val footwearDao: FootwearDao,
+    private val intervalsSyncRepo: IntervalsIcuSyncRepository
 ) : ViewModel() {
 
     val profile: StateFlow<AthleteProfile> = prefsRepo.profileFlow
@@ -40,6 +45,15 @@ class ProfileViewModel @Inject constructor(
 
     val byokConfig: StateFlow<ByokConfig> = prefsRepo.byokConfigFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ByokConfig())
+
+    val intervalsConfig: StateFlow<IntervalsIcuConfig> = prefsRepo.intervalsIcuConfigFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), IntervalsIcuConfig())
+
+    private val _isSyncingIntervals = MutableStateFlow(false)
+    val isSyncingIntervals: StateFlow<Boolean> = _isSyncingIntervals.asStateFlow()
+
+    private val _intervalsStatusMessage = MutableStateFlow<String?>(null)
+    val intervalsStatusMessage: StateFlow<String?> = _intervalsStatusMessage.asStateFlow()
 
     val footwear: StateFlow<List<FootwearEntity>> = footwearDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -71,6 +85,30 @@ class ProfileViewModel @Inject constructor(
     fun saveByokConfig(config: ByokConfig) {
         viewModelScope.launch {
             prefsRepo.saveByokConfig(config)
+        }
+    }
+
+    fun saveIntervalsConfig(config: IntervalsIcuConfig) {
+        viewModelScope.launch {
+            prefsRepo.saveIntervalsIcuConfig(config)
+            _intervalsStatusMessage.value = "INTERVALS.ICU CONFIG SAVED"
+        }
+    }
+
+    fun syncIntervalsNow(pendingConfig: IntervalsIcuConfig? = null) {
+        if (_isSyncingIntervals.value) return
+        viewModelScope.launch {
+            _isSyncingIntervals.value = true
+            _intervalsStatusMessage.value = "SYNCING INTERVALS.ICU..."
+            if (pendingConfig != null) {
+                prefsRepo.saveIntervalsIcuConfig(pendingConfig)
+            }
+            val result = intervalsSyncRepo.syncNow()
+            _intervalsStatusMessage.value = result.fold(
+                onSuccess = { it.summary },
+                onFailure = { "SYNC FAILED: ${it.message ?: "UNKNOWN ERROR"}" }
+            )
+            _isSyncingIntervals.value = false
         }
     }
 

@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import dev.paceguard.app.ui.theme.AdaptiveButtonPair
 import dev.paceguard.app.ui.theme.InstrumentCard
 import dev.paceguard.app.ui.theme.PaceGuardColors
 import dev.paceguard.app.ui.theme.PaceGuardType
@@ -40,6 +41,7 @@ import dev.paceguard.app.ui.theme.SectionHeader
 import dev.paceguard.app.ui.theme.StatusPill
 import dev.paceguard.app.ui.theme.TacticalOutlinedButton
 import dev.paceguard.app.ui.theme.TacticalPrimaryButton
+import dev.paceguard.app.ui.theme.isLargeFontScale
 import dev.paceguard.shared.engine.RunningAnalyticsMath
 import dev.paceguard.shared.model.BlockTrigger
 import dev.paceguard.shared.model.BlockType
@@ -80,25 +82,26 @@ fun WorkoutEditorScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TacticalOutlinedButton(text = "CANCEL", onClick = onDone)
-                TacticalPrimaryButton(
-                    text = "SAVE WORKOUT",
-                    onClick = {
-                        val updated = loadedPlan!!.copy(
-                            name = name.ifBlank { "Untitled Workout" },
-                            description = description,
-                            elements = elements.toList()
-                        )
-                        viewModel.saveWorkout(updated)
-                        onDone()
-                    }
-                )
-            }
+            AdaptiveButtonPair(
+                first = { btnMod ->
+                    TacticalOutlinedButton(text = "CANCEL", onClick = onDone, modifier = btnMod)
+                },
+                second = { btnMod ->
+                    TacticalPrimaryButton(
+                        text = "SAVE WORKOUT",
+                        onClick = {
+                            val updated = loadedPlan!!.copy(
+                                name = name.ifBlank { "Untitled Workout" },
+                                description = description,
+                                elements = elements.toList()
+                            )
+                            viewModel.saveWorkout(updated)
+                            onDone()
+                        },
+                        modifier = btnMod
+                    )
+                }
+            )
         }
 
         item {
@@ -125,56 +128,57 @@ fun WorkoutEditorScreen(
         item {
             SectionHeader(title = "STRUCTURE (${elements.size} ELEMENTS)")
             Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TacticalOutlinedButton(
-                    text = "+ BLOCK",
-                    onClick = {
-                        elements.add(
-                            IntervalBlock(
-                                id = UUID.randomUUID().toString(),
-                                type = BlockType.RUN,
-                                label = "RUN",
-                                trigger = BlockTrigger.DurationTrigger(300),
-                                targetZone = 2
+            AdaptiveButtonPair(
+                first = { btnMod ->
+                    TacticalOutlinedButton(
+                        text = "+ BLOCK",
+                        onClick = {
+                            elements.add(
+                                IntervalBlock(
+                                    id = UUID.randomUUID().toString(),
+                                    type = BlockType.RUN,
+                                    label = "RUN",
+                                    trigger = BlockTrigger.DurationTrigger(300),
+                                    targetZone = 2
+                                )
                             )
-                        )
-                    },
-                    modifier = Modifier.weight(1f),
-                    borderColor = PaceGuardColors.SignalLime,
-                    contentColor = PaceGuardColors.SignalLime
-                )
-                TacticalOutlinedButton(
-                    text = "+ REPEAT GROUP",
-                    onClick = {
-                        elements.add(
-                            RepeatGroup(
-                                id = UUID.randomUUID().toString(),
-                                repetitions = 4,
-                                blocks = listOf(
-                                    IntervalBlock(
-                                        id = UUID.randomUUID().toString(),
-                                        type = BlockType.RUN,
-                                        label = "RUN",
-                                        trigger = BlockTrigger.DurationTrigger(180),
-                                        targetZone = 2
-                                    ),
-                                    IntervalBlock(
-                                        id = UUID.randomUUID().toString(),
-                                        type = BlockType.WALK,
-                                        label = "WALK",
-                                        trigger = BlockTrigger.DurationTrigger(60),
-                                        targetZone = 1
+                        },
+                        modifier = btnMod,
+                        borderColor = PaceGuardColors.SignalLime,
+                        contentColor = PaceGuardColors.SignalLime
+                    )
+                },
+                second = { btnMod ->
+                    TacticalOutlinedButton(
+                        text = "+ REPEAT GROUP",
+                        onClick = {
+                            elements.add(
+                                RepeatGroup(
+                                    id = UUID.randomUUID().toString(),
+                                    repetitions = 4,
+                                    blocks = listOf(
+                                        IntervalBlock(
+                                            id = UUID.randomUUID().toString(),
+                                            type = BlockType.RUN,
+                                            label = "RUN",
+                                            trigger = BlockTrigger.DurationTrigger(180),
+                                            targetZone = 2
+                                        ),
+                                        IntervalBlock(
+                                            id = UUID.randomUUID().toString(),
+                                            type = BlockType.WALK,
+                                            label = "WALK",
+                                            trigger = BlockTrigger.DurationTrigger(60),
+                                            targetZone = 1
+                                        )
                                     )
                                 )
                             )
-                        )
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
+                        },
+                        modifier = btnMod
+                    )
+                }
+            )
         }
 
         itemsIndexed(elements, key = { _, el -> el.id }) { index, element ->
@@ -232,12 +236,13 @@ private fun BlockEditorCard(
     var expanded by remember { mutableStateOf(false) }
 
     InstrumentCard {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f, fill = true)) {
                 Text(
                     text = "${block.type.name} // ${block.label.uppercase()}",
                     style = PaceGuardType.SectionHeader.copy(color = PaceGuardColors.SignalLime)
@@ -247,11 +252,9 @@ private fun BlockEditorCard(
                     style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary)
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (canMoveUp) TacticalOutlinedButton(text = "UP", onClick = onMoveUp)
-                if (canMoveDown) TacticalOutlinedButton(text = "DN", onClick = onMoveDown)
-                TacticalOutlinedButton(text = if (expanded) "HIDE" else "EDIT", onClick = { expanded = !expanded })
-            }
+            if (canMoveUp) TacticalOutlinedButton(text = "UP", onClick = onMoveUp)
+            if (canMoveDown) TacticalOutlinedButton(text = "DN", onClick = onMoveDown)
+            TacticalOutlinedButton(text = if (expanded) "HIDE" else "EDIT", onClick = { expanded = !expanded })
         }
 
         if (expanded) {
@@ -281,7 +284,10 @@ private fun BlockEditorCard(
             Spacer(modifier = Modifier.height(8.dp))
             Text("TRIGGER", style = PaceGuardType.MetricHeader)
             Spacer(modifier = Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 MiniChip(
                     text = "TIME",
                     selected = block.trigger is BlockTrigger.DurationTrigger,
@@ -339,40 +345,72 @@ private fun BlockEditorCard(
             }
 
             Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                var hrCapText by remember(block.id) { mutableStateOf(block.hrCeilingBpm?.toString() ?: "") }
-                OutlinedTextField(
-                    value = hrCapText,
-                    onValueChange = { raw ->
-                        hrCapText = raw.filter { it.isDigit() }
-                        onUpdate(block.copy(hrCeilingBpm = hrCapText.toIntOrNull()))
-                    },
-                    label = { Text("HR CAP (BPM)", style = PaceGuardType.MetricHeader) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                    colors = editorFieldColors(),
-                    singleLine = true
-                )
-
-                var cadText by remember(block.id) { mutableStateOf(block.cadenceFloorSpm?.toString() ?: "") }
-                OutlinedTextField(
-                    value = cadText,
-                    onValueChange = { raw ->
-                        cadText = raw.filter { it.isDigit() }
-                        onUpdate(block.copy(cadenceFloorSpm = cadText.toIntOrNull()))
-                    },
-                    label = { Text("CADENCE FLOOR", style = PaceGuardType.MetricHeader) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                    colors = editorFieldColors(),
-                    singleLine = true
-                )
+            var hrCapText by remember(block.id) { mutableStateOf(block.hrCeilingBpm?.toString() ?: "") }
+            var cadText by remember(block.id) { mutableStateOf(block.cadenceFloorSpm?.toString() ?: "") }
+            val stackFields = isLargeFontScale()
+            if (stackFields) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = hrCapText,
+                        onValueChange = { raw ->
+                            hrCapText = raw.filter { it.isDigit() }
+                            onUpdate(block.copy(hrCeilingBpm = hrCapText.toIntOrNull()))
+                        },
+                        label = { Text("HR CAP (BPM)", style = PaceGuardType.MetricHeader) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = editorFieldColors(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = cadText,
+                        onValueChange = { raw ->
+                            cadText = raw.filter { it.isDigit() }
+                            onUpdate(block.copy(cadenceFloorSpm = cadText.toIntOrNull()))
+                        },
+                        label = { Text("CADENCE FLOOR", style = PaceGuardType.MetricHeader) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = editorFieldColors(),
+                        singleLine = true
+                    )
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = hrCapText,
+                        onValueChange = { raw ->
+                            hrCapText = raw.filter { it.isDigit() }
+                            onUpdate(block.copy(hrCeilingBpm = hrCapText.toIntOrNull()))
+                        },
+                        label = { Text("HR CAP (BPM)", style = PaceGuardType.MetricHeader) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        colors = editorFieldColors(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = cadText,
+                        onValueChange = { raw ->
+                            cadText = raw.filter { it.isDigit() }
+                            onUpdate(block.copy(cadenceFloorSpm = cadText.toIntOrNull()))
+                        },
+                        label = { Text("CADENCE FLOOR", style = PaceGuardType.MetricHeader) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        colors = editorFieldColors(),
+                        singleLine = true
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
             Text("TARGET HR ZONE", style = PaceGuardType.MetricHeader)
             Spacer(modifier = Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 MiniChip(text = "NONE", selected = block.targetZone == null, onClick = { onUpdate(block.copy(targetZone = null)) })
                 (1..5).forEach { z ->
                     MiniChip(text = "Z$z", selected = block.targetZone == z, onClick = { onUpdate(block.copy(targetZone = z)) })
@@ -380,45 +418,86 @@ private fun BlockEditorCard(
             }
 
             Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                var fastPace by remember(block.id) { mutableStateOf(block.paceWindow?.minSecPerKm?.toString() ?: "") }
-                var slowPace by remember(block.id) { mutableStateOf(block.paceWindow?.maxSecPerKm?.toString() ?: "") }
-                OutlinedTextField(
-                    value = fastPace,
-                    onValueChange = { raw ->
-                        fastPace = raw.filter { it.isDigit() }
-                        val f = fastPace.toIntOrNull()
-                        val s = slowPace.toIntOrNull()
-                        if (f != null && s != null && f <= s) {
-                            onUpdate(block.copy(paceWindow = PaceWindow(f, s)))
-                        } else if (fastPace.isEmpty() && slowPace.isEmpty()) {
-                            onUpdate(block.copy(paceWindow = null))
-                        }
-                    },
-                    label = { Text("PACE MIN (S/KM)", style = PaceGuardType.MetricHeader) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                    colors = editorFieldColors(),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = slowPace,
-                    onValueChange = { raw ->
-                        slowPace = raw.filter { it.isDigit() }
-                        val f = fastPace.toIntOrNull()
-                        val s = slowPace.toIntOrNull()
-                        if (f != null && s != null && f <= s) {
-                            onUpdate(block.copy(paceWindow = PaceWindow(f, s)))
-                        } else if (fastPace.isEmpty() && slowPace.isEmpty()) {
-                            onUpdate(block.copy(paceWindow = null))
-                        }
-                    },
-                    label = { Text("PACE MAX (S/KM)", style = PaceGuardType.MetricHeader) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                    colors = editorFieldColors(),
-                    singleLine = true
-                )
+            var fastPace by remember(block.id) { mutableStateOf(block.paceWindow?.minSecPerKm?.toString() ?: "") }
+            var slowPace by remember(block.id) { mutableStateOf(block.paceWindow?.maxSecPerKm?.toString() ?: "") }
+            if (stackFields) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = fastPace,
+                        onValueChange = { raw ->
+                            fastPace = raw.filter { it.isDigit() }
+                            val f = fastPace.toIntOrNull()
+                            val s = slowPace.toIntOrNull()
+                            if (f != null && s != null && f <= s) {
+                                onUpdate(block.copy(paceWindow = PaceWindow(f, s)))
+                            } else if (fastPace.isEmpty() && slowPace.isEmpty()) {
+                                onUpdate(block.copy(paceWindow = null))
+                            }
+                        },
+                        label = { Text("PACE MIN (S/KM)", style = PaceGuardType.MetricHeader) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = editorFieldColors(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = slowPace,
+                        onValueChange = { raw ->
+                            slowPace = raw.filter { it.isDigit() }
+                            val f = fastPace.toIntOrNull()
+                            val s = slowPace.toIntOrNull()
+                            if (f != null && s != null && f <= s) {
+                                onUpdate(block.copy(paceWindow = PaceWindow(f, s)))
+                            } else if (fastPace.isEmpty() && slowPace.isEmpty()) {
+                                onUpdate(block.copy(paceWindow = null))
+                            }
+                        },
+                        label = { Text("PACE MAX (S/KM)", style = PaceGuardType.MetricHeader) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = editorFieldColors(),
+                        singleLine = true
+                    )
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = fastPace,
+                        onValueChange = { raw ->
+                            fastPace = raw.filter { it.isDigit() }
+                            val f = fastPace.toIntOrNull()
+                            val s = slowPace.toIntOrNull()
+                            if (f != null && s != null && f <= s) {
+                                onUpdate(block.copy(paceWindow = PaceWindow(f, s)))
+                            } else if (fastPace.isEmpty() && slowPace.isEmpty()) {
+                                onUpdate(block.copy(paceWindow = null))
+                            }
+                        },
+                        label = { Text("PACE MIN (S/KM)", style = PaceGuardType.MetricHeader) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        colors = editorFieldColors(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = slowPace,
+                        onValueChange = { raw ->
+                            slowPace = raw.filter { it.isDigit() }
+                            val f = fastPace.toIntOrNull()
+                            val s = slowPace.toIntOrNull()
+                            if (f != null && s != null && f <= s) {
+                                onUpdate(block.copy(paceWindow = PaceWindow(f, s)))
+                            } else if (fastPace.isEmpty() && slowPace.isEmpty()) {
+                                onUpdate(block.copy(paceWindow = null))
+                            }
+                        },
+                        label = { Text("PACE MAX (S/KM)", style = PaceGuardType.MetricHeader) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        colors = editorFieldColors(),
+                        singleLine = true
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -442,6 +521,7 @@ private fun BlockEditorCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RepeatGroupEditorCard(
     group: RepeatGroup,
@@ -453,29 +533,27 @@ private fun RepeatGroupEditorCard(
     onDelete: () -> Unit
 ) {
     InstrumentCard(elevated = true, borderColor = PaceGuardColors.Zone2.copy(alpha = 0.5f)) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusPill(text = "REPEAT ${group.repetitions}X", color = PaceGuardColors.Zone2)
-                TacticalOutlinedButton(
-                    text = "-",
-                    onClick = {
-                        if (group.repetitions > 1) onUpdate(group.copy(repetitions = group.repetitions - 1))
-                    }
-                )
-                TacticalOutlinedButton(
-                    text = "+",
-                    onClick = { onUpdate(group.copy(repetitions = group.repetitions + 1)) }
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (canMoveUp) TacticalOutlinedButton(text = "UP", onClick = onMoveUp)
-                if (canMoveDown) TacticalOutlinedButton(text = "DN", onClick = onMoveDown)
-                TacticalOutlinedButton(text = "DEL", onClick = onDelete, contentColor = PaceGuardColors.Zone5)
-            }
+            StatusPill(text = "REPEAT ${group.repetitions}X", color = PaceGuardColors.Zone2)
+            TacticalOutlinedButton(
+                text = "-",
+                onClick = {
+                    if (group.repetitions > 1) onUpdate(group.copy(repetitions = group.repetitions - 1))
+                }
+            )
+            TacticalOutlinedButton(
+                text = "+",
+                onClick = { onUpdate(group.copy(repetitions = group.repetitions + 1)) }
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            if (canMoveUp) TacticalOutlinedButton(text = "UP", onClick = onMoveUp)
+            if (canMoveDown) TacticalOutlinedButton(text = "DN", onClick = onMoveDown)
+            TacticalOutlinedButton(text = "DEL", onClick = onDelete, contentColor = PaceGuardColors.Zone5)
         }
 
         Spacer(modifier = Modifier.height(10.dp))

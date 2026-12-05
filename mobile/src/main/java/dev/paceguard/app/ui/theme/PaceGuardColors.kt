@@ -9,8 +9,8 @@ object PaceGuardColors {
     val HairlineBorder = Color(0xFF262C36)
 
     val TextPrimary = Color(0xFFF3F5F7)
-    val TextSecondary = Color(0xFF8E97A4)
-    val TextMuted = Color(0xFF5D6673)
+    val TextSecondary = Color(0xFFAAB3C0)
+    val TextMuted = Color(0xFF8A94A3)
 
     val SignalLime = Color(0xFFC4F82A)
     val SignalLimeInk = Color(0xFF0B0D10)

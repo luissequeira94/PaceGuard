@@ -29,6 +29,10 @@ import dev.paceguard.app.wear.ui.theme.WearGuardColors
 import dev.paceguard.app.wear.ui.theme.WearGuardType
 import dev.paceguard.shared.engine.WorkoutFlattener
 import dev.paceguard.shared.model.RunMode
+import dev.paceguard.shared.model.WorkoutPlan
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Composable
 fun HomeScreen(
@@ -70,6 +74,19 @@ fun HomeScreen(
 
     val listState = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
+
+    val todayIso = remember { LocalDate.now().toString() }
+    val tomorrowIso = remember { LocalDate.now().plusDays(1).toString() }
+    val todaysWorkouts = remember(workouts, todayIso) {
+        workouts.filter { it.scheduledDateIso == todayIso }
+    }
+    val upcomingWorkouts = remember(workouts, todayIso) {
+        workouts.filter { it.scheduledDateIso != null && it.scheduledDateIso!! > todayIso }
+            .sortedBy { it.scheduledDateIso }
+    }
+    val libraryWorkouts = remember(workouts, todayIso) {
+        workouts.filter { it.scheduledDateIso == null || it.scheduledDateIso!! < todayIso }
+    }
 
     ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(
@@ -136,6 +153,91 @@ fun HomeScreen(
                 )
             }
 
+            if (todaysWorkouts.isNotEmpty()) {
+                item {
+                    ListHeader(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec)
+                    ) {
+                        Text(
+                            text = "TODAY'S PLAN",
+                            style = WearGuardType.MetricHeader.copy(color = WearGuardColors.SignalLime)
+                        )
+                    }
+                }
+                items(todaysWorkouts, key = { "today_${it.id}" }) { plan ->
+                    val steps = WorkoutFlattener.flatten(plan).size
+                    FilledTonalButton(
+                        onClick = { launchWithPermissions { viewModel.startWorkout(plan.id) } },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = WearGuardColors.ElevatedSurface,
+                            contentColor = WearGuardColors.SignalLime
+                        ),
+                        label = {
+                            Text(
+                                text = plan.name.uppercase(),
+                                maxLines = 1
+                            )
+                        },
+                        secondaryLabel = {
+                            Text(
+                                text = "TODAY • $steps STEPS",
+                                style = WearGuardType.MetricHeader.copy(color = WearGuardColors.SignalLime)
+                            )
+                        }
+                    )
+                }
+            }
+
+            if (upcomingWorkouts.isNotEmpty()) {
+                item {
+                    ListHeader(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec)
+                    ) {
+                        Text(
+                            text = "UPCOMING",
+                            style = WearGuardType.MetricHeader
+                        )
+                    }
+                }
+                items(upcomingWorkouts, key = { "up_${it.id}" }) { plan ->
+                    val steps = WorkoutFlattener.flatten(plan).size
+                    val dateLabel = formatWearScheduleDate(plan.scheduledDateIso, tomorrowIso)
+                    FilledTonalButton(
+                        onClick = { launchWithPermissions { viewModel.startWorkout(plan.id) } },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = WearGuardColors.SurfaceCard,
+                            contentColor = WearGuardColors.TextPrimary
+                        ),
+                        label = {
+                            Text(
+                                text = plan.name.uppercase(),
+                                maxLines = 1
+                            )
+                        },
+                        secondaryLabel = {
+                            Text(
+                                text = "$dateLabel • $steps STEPS",
+                                style = WearGuardType.MetricHeader
+                            )
+                        }
+                    )
+                }
+            }
+
             item {
                 ListHeader(
                     modifier = Modifier
@@ -150,7 +252,7 @@ fun HomeScreen(
                 }
             }
 
-            items(workouts, key = { it.id }) { plan ->
+            items(libraryWorkouts, key = { "lib_${it.id}" }) { plan ->
                 val steps = WorkoutFlattener.flatten(plan).size
                 FilledTonalButton(
                     onClick = { launchWithPermissions { viewModel.startWorkout(plan.id) } },
@@ -212,4 +314,12 @@ fun HomeScreen(
             }
         }
     }
+}
+
+private fun formatWearScheduleDate(iso: String?, tomorrowIso: String): String {
+    if (iso == null) return ""
+    if (iso == tomorrowIso) return "TOMORROW"
+    return runCatching {
+        LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("MMM dd", Locale.getDefault())).uppercase()
+    }.getOrElse { iso }
 }

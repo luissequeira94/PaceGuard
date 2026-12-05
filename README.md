@@ -38,37 +38,43 @@ If multiple fitness apps (e.g., OHealth, Strava, Health Sync, Google Fit) write 
   - *Pace too fast ("Brake"):* 3 rapid sharp taps
   - *HR ceiling breached:* 2 heavy sustained pulses
 
+### 6. Intervals.icu Day-by-Day Training Plan & Zone Sync
+- **Encrypted Credentials:** Authenticates directly with your personal Intervals.icu API key stored encrypted on-device via Android Keystore AES-256-GCM (`SecretCipher`); the key is never pushed to the watch or included in AI Coach exports.
+- **Daily Schedule Sync:** Fetches planned running workouts (`category=WORKOUT&resolve=true`) across a configurable `7D`–`30D` horizon and converts `workout_doc` steps, repeat groups, resolved HR ceilings, pace windows, and cadence floors into PaceGuard workouts (`IntervalsIcuMapper`). Moved or deleted events are automatically reconciled without touching custom or starter workouts.
+- **Profile & Zone Import:** Syncs Run `sportSettings` (LTHR, Max HR, Threshold Pace, and HR zones mapped to Z1–Z5) plus wellness resting HR and weight, runs periodic background `WorkManager` syncs every 6 hours, and optionally auto-pushes updates to the watch.
+
 ---
 
 ## User Guide
 
 ### Step 1: Install & Complete the Readiness Checklist
-1. Build and sideload `:mobile` and `:wear` onto your phone and watch following [SIDELOAD.md](SIDELOAD.md). Both apps share `applicationId = "dev.paceguard.app"` and the same debug keystore so Wearable Data Layer sync works automatically.
-2. **On your Watch:** Open **PaceGuard → Watch Readiness** and verify all items show **GRANTED / UNRESTRICTED**:
+1. Generate the local debug keystore once (it is excluded by `.gitignore`) and build/sideload `:mobile` and `:wear` onto your phone and watch following [SIDELOAD.md](SIDELOAD.md). Both apps share `applicationId = "dev.paceguard.app"` and the same debug keystore so Wearable Data Layer sync works automatically.
+2. **Phone Launch & Readability:** Opening the mobile app displays a brief **Paceguard (powered by NovaByte)** launch overlay, and all mobile screens adapt cleanly across system font scales (`0.85x`–`2.0x`).
+3. **On your Watch:** Open **PaceGuard → Watch Readiness** and verify all items show **GRANTED / UNRESTRICTED**:
    - Location set to **Allow all the time**
    - Heart Rate / Body Sensors granted
    - Activity Recognition & Notifications granted
    - Battery Optimization set to **Unrestricted**
    - Disable **Auto-launch media controls** in Wear settings so Spotify does not cover PaceGuard during audio ducking.
-3. **On your Phone:** Open the **WATCH** tab to confirm node connectivity (`PING`), check Health Connect + battery readiness, and ensure **OHealth → Health Connect Sync** is enabled if using Sidecar mode.
+4. **On your Phone:** Open the **WATCH** tab to confirm node connectivity (`PING WATCH`), and check Health Connect + phone battery readiness.
 
-### Step 2: Configure Your Athlete Profile & Shoe Rotation (**PROFILE** Tab)
-1. Enter your **Age, Height, Weight, Resting HR, Max HR**, and optional **LTHR** (Weight and Resting HR auto-update from Health Connect when read permissions are granted).
-2. Review your calibrated **Karvonen Heart Rate Reserve (HRR)** zones (Z1–Z5), or tap **EDIT ZONES** to set manual bounds.
-3. Set your **Cadence Floor** (`spm`), **Stride Ceiling** (`m`), footstrike/injury notes, primary goal, and alert **Breach / Cooldown** durations.
+### Step 2: Configure Your Athlete Profile, Intervals.icu & Shoe Rotation (**PROFILE** Tab)
+1. **ATHLETE PHYSIOLOGY** starts collapsed with a quick summary (source tags, optional Threshold Pace badge, age/height/weight, HR baselines, cadence floor, and stride ceiling); tap **EDIT** to update **Age, Height, Weight, Resting HR, Max HR**, optional **LTHR**, **Cadence Floor** (`spm`), **Stride Ceiling** (`m`), footstrike/injury notes, primary goal, and alert **Breach / Cooldown** durations.
+2. Review your calibrated **Karvonen Heart Rate Reserve (HRR)** or **Intervals.icu** zones (Z1–Z5), or tap **EDIT ZONES** to set manual bounds.
+3. Under **INTERVALS.ICU TRAINING SYNC**, tap **CONFIGURE** to enter your Intervals.icu **API Key** and **Athlete ID** (default `0`), choose a `7D`/`14D`/`21D`/`30D` plan horizon, toggle **Import Run LTHR, Zones & Threshold Pace** and **Auto-Push Synced Plan to Watch**, then tap **SYNC NOW**.
 4. Add shoes in **SHOE ROTATION** (model, stack height, heel drop, torsional feel, prior km); mileage accumulates automatically as you tag runs.
 
-### Step 3: Build Workouts & Push to Watch (**WORKOUTS** Tab)
-1. Start from the 3 included templates (*Continuous Aerobic Base*, *Progressive Run/Walk Intervals*, *HR-Capped Easy Run*) or tap **NEW WORKOUT**.
+### Step 3: Build Workouts, Sync Schedule & Push to Watch (**WORKOUTS** Tab)
+1. View your chronological **TRAINING SCHEDULE** (with **TODAY** highlighted and `INTERVALS.ICU` badges) above your **WORKOUT LIBRARY** (including 3 starter templates: *Continuous Aerobic Base*, *Progressive Run/Walk Intervals*, and *HR-Capped Easy Run*), or tap **NEW WORKOUT**.
 2. Compose ordered blocks (`WARMUP`, `RUN`, `WALK`, `RECOVERY`, `COOLDOWN`) and nested `REPEAT (Nx)` groups.
 3. For each block, configure:
    - **Trigger:** Time (`seconds`), Distance (`meters`), or `OPEN` (manual lap skip)
    - **Targets (optional):** Pace window (`min–max sec/km`), HR ceiling or target zone (Z1–Z5), cadence floor, and breathing cue (e.g., `3:2 rhythm`)
-4. Tap **PUSH TO WATCH** and wait for the badge to update (`SYNCED HH:MM`).
+4. Tap **SYNC INTERVALS.ICU** (when configured) to refresh your calendar plan, or **PUSH TO WATCH** and wait for the badge to update (`SYNCED HH:MM`).
 
 ### Step 4: Run with PaceGuard on Your Watch
 1. Select **MODE: SIDECAR** (with OHealth/native tracker started first) or **MODE: STANDALONE**.
-2. Tap **FREE HR-CAPPED RUN** for an open Z2-guarded run, or pick a synced structured workout.
+2. Pick a workout from **TODAY'S PLAN**, **UPCOMING**, or **WORKOUTS**, or tap **FREE HR-CAPPED RUN** for an open Z2-guarded run.
 3. Swipe between the 3 pages during your run:
    - **Page 1 (Primary Cockpit):** Outer progress/zone bezel arc, live HR + Zone badge, huge tabular Pace or Countdown timer, and Cadence/Distance.
    - **Page 2 (Telemetry Detail):** Elapsed active time, distance, average HR, current block, and next block preview.
@@ -90,11 +96,18 @@ If multiple fitness apps (e.g., OHealth, Strava, Health Sync, Google Fit) write 
 
 | Module | Package / Role |
 | :--- | :--- |
-| `:shared` | `dev.paceguard.shared` — `@Serializable` models, Data Layer constants, Karvonen HRR math, GPS pace smoother, cadence estimator, interval state machine, alert hysteresis engine |
-| `:mobile` | `dev.paceguard.app` — Jetpack Compose M3 companion, Room DB, DataStore, WorkManager, Health Connect read/write/dedup, Wearable Data Layer bridge, Canvas charts |
-| `:wear` | `dev.paceguard.app` — Wear Compose M3 watch app, `PaceGuardRunService` (`FusedLocationProviderClient` + `SensorManager`), audio-ducking TTS, waveform haptics, Ambient mode |
+| `:shared` | `dev.paceguard.shared` — `@Serializable` models, Data Layer constants, `IntervalsIcuMapper`, Karvonen HRR math, GPS pace smoother, cadence estimator, interval state machine, alert hysteresis engine |
+| `:mobile` | `dev.paceguard.app` — Font-scale-adaptive Jetpack Compose M3 companion, `AppLoadingOverlay`, Room DB, encrypted DataStore, WorkManager, Intervals.icu API sync, Health Connect read/write/dedup, Wearable Data Layer bridge, Canvas charts |
+| `:wear` | `dev.paceguard.app` — Wear Compose M3 watch app (`TODAY'S PLAN`, `UPCOMING`, and workout library), `PaceGuardRunService` (`FusedLocationProviderClient` + `SensorManager`), audio-ducking TTS, waveform haptics, Ambient mode |
 
 ### Build & Test (Windows PowerShell)
+
+On a fresh clone, generate the local debug keystore once (required so `:mobile` and `:wear` share matching signatures for Wearable Data Layer sync):
+```powershell
+keytool -genkeypair -v -keystore signing/paceguard-debug.jks -storetype PKCS12 -alias paceguard -keyalg RSA -keysize 2048 -validity 10000 -storepass paceguard -keypass paceguard -dname "CN=PaceGuard Debug, O=PaceGuard, C=US"
+```
+
+Then build and run all unit tests:
 ```powershell
 .\gradlew.bat assembleDebug testDebugUnitTest
 ```

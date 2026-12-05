@@ -67,6 +67,8 @@ data class RepeatGroup(
     val blocks: List<IntervalBlock>
 ) : WorkoutElement
 
+const val SOURCE_INTERVALS_ICU = "INTERVALS_ICU"
+
 @Serializable
 data class WorkoutPlan(
     val id: String,
@@ -74,7 +76,10 @@ data class WorkoutPlan(
     val description: String = "",
     val elements: List<WorkoutElement>,
     val createdAtEpochMs: Long = 0L,
-    val updatedAtEpochMs: Long = 0L
+    val updatedAtEpochMs: Long = 0L,
+    val scheduledDateIso: String? = null,
+    val externalSource: String? = null,
+    val externalId: String? = null
 )
 
 @Serializable

@@ -5,7 +5,8 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class DataSourceTag {
     MANUAL,
-    HEALTH_CONNECT
+    HEALTH_CONNECT,
+    INTERVALS_ICU
 }
 
 @Serializable
@@ -23,7 +24,8 @@ data class HeartRateZones(
     val z3: ZoneBound,
     val z4: ZoneBound,
     val z5: ZoneBound,
-    val isManualOverride: Boolean = false
+    val isManualOverride: Boolean = false,
+    val sourceLabel: String? = null
 ) {
     fun asList(): List<ZoneBound> = listOf(z1, z2, z3, z4, z5)
 
@@ -54,6 +56,7 @@ data class AthleteProfile(
     val restingHrSource: DataSourceTag = DataSourceTag.MANUAL,
     val maxHr: Int = 188,
     val lthrBpm: Int? = null,
+    val thresholdPaceSecPerKm: Int? = null,
     val targetCadenceFloorSpm: Int = 150,
     val strideLengthCeilingMeters: Double = 1.15,
     val footstrikeNotes: String = "",
