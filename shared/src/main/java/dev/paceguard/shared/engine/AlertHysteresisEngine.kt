@@ -1,0 +1,149 @@
+package dev.paceguard.shared.engine
+
+import dev.paceguard.shared.model.AlertRules
+import dev.paceguard.shared.model.AlertType
+import dev.paceguard.shared.model.HeartRateZones
+import dev.paceguard.shared.model.IntervalBlock
+
+data class AlertSignal(
+    val type: AlertType,
+    val voiceText: String,
+    val shortBanner: String,
+    val timestampMs: Long
+)
+
+/**
+ * Evaluates live physiological/pacing telemetry with continuous-breach hysteresis,
+ * per-metric cooldowns, and strict priority resolution:
+ * Interval Transition > HR Ceiling Breach > Pace Too Fast > Pace Too Slow > Cadence Low.
+ */
+class AlertHysteresisEngine(
+    private var rules: AlertRules = AlertRules()
+) {
+    private val breachStartMs = mutableMapOf<AlertType, Long?>()
+    private val lastFiredMs = mutableMapOf<AlertType, Long>()
+
+    fun updateRules(newRules: AlertRules) {
+        rules = newRules
+    }
+
+    fun resetBlockState(clearCooldowns: Boolean = false) {
+        breachStartMs.clear()
+        if (clearCooldowns) {
+            lastFiredMs.clear()
+        }
+    }
+
+    fun buildIntervalTransitionSignal(
+        nextBlock: IntervalBlock,
+        repeatLabel: String?,
+        nowMs: Long
+    ): AlertSignal {
+        resetBlockState(clearCooldowns = false)
+        val display = repeatLabel ?: nextBlock.label
+        val cueSuffix = nextBlock.breathingCue?.let { ". $it" } ?: ""
+        val hrSuffix = nextBlock.hrCeilingBpm?.let { ", cap $it" } ?: ""
+        return AlertSignal(
+            type = AlertType.INTERVAL_TRANSITION,
+            voiceText = "$display$hrSuffix$cueSuffix",
+            shortBanner = display.uppercase(),
+            timestampMs = nowMs
+        )
+    }
+
+    fun evaluate(
+        nowMs: Long,
+        block: IntervalBlock,
+        zones: HeartRateZones,
+        currentHrBpm: Int?,
+        smoothedPaceSecPerKm: Int?,
+        cadenceSpm: Int?,
+        fallbackCadenceFloorSpm: Int?
+    ): AlertSignal? {
+        val breachDurationMs = rules.breachDurationSec.coerceAtLeast(1) * 1000L
+        val cooldownMs = rules.cooldownSec.coerceAtLeast(1) * 1000L
+
+        val hrCeiling = block.hrCeilingBpm
+            ?: block.targetZone?.let { HeartRateZoneCalculator.hrCeilingForZone(it, zones) }
+
+        val hrBreached = hrCeiling != null && currentHrBpm != null && currentHrBpm > hrCeiling
+        val paceFast = block.paceWindow != null && smoothedPaceSecPerKm != null &&
+            smoothedPaceSecPerKm < block.paceWindow.minSecPerKm
+        val paceSlow = block.paceWindow != null && smoothedPaceSecPerKm != null &&
+            smoothedPaceSecPerKm > block.paceWindow.maxSecPerKm
+
+        val cadenceFloor = block.cadenceFloorSpm ?: fallbackCadenceFloorSpm
+        val cadenceLow = cadenceFloor != null && cadenceSpm != null && cadenceSpm in 1 until cadenceFloor
+
+        val candidates = mutableListOf<AlertSignal>()
+
+        if (checkHysteresis(AlertType.HR_CEILING_BREACH, hrBreached, nowMs, breachDurationMs, cooldownMs)) {
+            candidates += AlertSignal(
+                type = AlertType.HR_CEILING_BREACH,
+                voiceText = "Heart rate $currentHrBpm. Cap $hrCeiling. Ease off.",
+                shortBanner = "HR $currentHrBpm > CAP $hrCeiling",
+                timestampMs = nowMs
+            )
+        }
+
+        if (checkHysteresis(AlertType.PACE_TOO_FAST, paceFast, nowMs, breachDurationMs, cooldownMs)) {
+            val formatted = RunningAnalyticsMath.formatPace(smoothedPaceSecPerKm)
+            candidates += AlertSignal(
+                type = AlertType.PACE_TOO_FAST,
+                voiceText = "Pace fast, $formatted. Brake slightly.",
+                shortBanner = "PACE FAST — BRAKE",
+                timestampMs = nowMs
+            )
+        }
+
+        if (checkHysteresis(AlertType.PACE_TOO_SLOW, paceSlow, nowMs, breachDurationMs, cooldownMs)) {
+            val formatted = RunningAnalyticsMath.formatPace(smoothedPaceSecPerKm)
+            candidates += AlertSignal(
+                type = AlertType.PACE_TOO_SLOW,
+                voiceText = "Pace slow, $formatted. Pick up.",
+                shortBanner = "PACE SLOW — LIFT",
+                timestampMs = nowMs
+            )
+        }
+
+        if (checkHysteresis(AlertType.CADENCE_LOW, cadenceLow, nowMs, breachDurationMs, cooldownMs)) {
+            candidates += AlertSignal(
+                type = AlertType.CADENCE_LOW,
+                voiceText = "Cadence $cadenceSpm. Quick steps.",
+                shortBanner = "CADENCE $cadenceSpm < $cadenceFloor",
+                timestampMs = nowMs
+            )
+        }
+
+        val winner = candidates.minByOrNull { it.type.priority } ?: return null
+        lastFiredMs[winner.type] = nowMs
+        breachStartMs[winner.type] = null
+        return winner
+    }
+
+    private fun checkHysteresis(
+        type: AlertType,
+        isBreached: Boolean,
+        nowMs: Long,
+        breachDurationMs: Long,
+        cooldownMs: Long
+    ): Boolean {
+        if (!isBreached) {
+            breachStartMs[type] = null
+            return false
+        }
+        val start = breachStartMs[type]
+        if (start == null) {
+            breachStartMs[type] = nowMs
+            return false
+        }
+        if (nowMs - start < breachDurationMs) {
+            return false
+        }
+        val lastFired = lastFiredMs[type]
+        if (lastFired != null && (nowMs - lastFired) < cooldownMs) {
+            return false
+        }
+        return true
+    }
+}

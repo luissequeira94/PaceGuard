@@ -1,0 +1,215 @@
+package dev.paceguard.app.wear.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.OutlinedButton
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
+import dev.paceguard.app.wear.permissions.WearPermissionProvider
+import dev.paceguard.app.wear.ui.theme.WearGuardColors
+import dev.paceguard.app.wear.ui.theme.WearGuardType
+import dev.paceguard.shared.engine.WorkoutFlattener
+import dev.paceguard.shared.model.RunMode
+
+@Composable
+fun HomeScreen(
+    viewModel: WearViewModel,
+    onOpenReadiness: () -> Unit,
+    onRunStarted: () -> Unit
+) {
+    val context = LocalContext.current
+    val workouts by viewModel.workouts.collectAsStateWithLifecycle()
+    val mode by viewModel.selectedMode.collectAsStateWithLifecycle()
+    val pendingUploads by viewModel.pendingUploadsCount.collectAsStateWithLifecycle()
+
+    var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        if (WearPermissionProvider.hasCoreRunPermissions(context)) {
+            pendingAction?.invoke()
+            pendingAction = null
+        } else {
+            pendingAction = null
+            onOpenReadiness()
+        }
+    }
+
+    fun launchWithPermissions(action: () -> Unit) {
+        if (WearPermissionProvider.hasCoreRunPermissions(context)) {
+            action()
+            onRunStarted()
+        } else {
+            pendingAction = {
+                action()
+                onRunStarted()
+            }
+            permLauncher.launch(WearPermissionProvider.requiredForegroundPermissions())
+        }
+    }
+
+    val listState = rememberTransformingLazyColumnState()
+    val spec = rememberTransformationSpec()
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding
+        ) {
+            item {
+                ListHeader(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec)
+                ) {
+                    Text(
+                        text = "PACEGUARD",
+                        style = WearGuardType.MetricHeader.copy(color = WearGuardColors.SignalLime)
+                    )
+                }
+            }
+
+            item {
+                FilledTonalButton(
+                    onClick = { viewModel.toggleRunMode() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = WearGuardColors.ElevatedSurface,
+                        contentColor = if (mode == RunMode.SIDECAR) WearGuardColors.Zone2 else WearGuardColors.SignalLime
+                    ),
+                    label = {
+                        Text(
+                            text = "MODE: ${mode.name}",
+                            style = WearGuardType.CockpitSmall
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = if (mode == RunMode.SIDECAR) "COEXISTS WITH OHEALTH" else "WRITES HEALTH CONNECT",
+                            style = WearGuardType.MetricHeader
+                        )
+                    }
+                )
+            }
+
+            item {
+                Button(
+                    onClick = { launchWithPermissions { viewModel.startFreeHrCappedRun() } },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = WearGuardColors.SignalLime,
+                        contentColor = WearGuardColors.SignalLimeInk
+                    ),
+                    label = {
+                        Text(
+                            text = "FREE HR-CAPPED RUN",
+                            style = WearGuardType.CockpitSmall.copy(color = WearGuardColors.SignalLimeInk)
+                        )
+                    }
+                )
+            }
+
+            item {
+                ListHeader(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec)
+                ) {
+                    Text(
+                        text = "WORKOUTS",
+                        style = WearGuardType.MetricHeader
+                    )
+                }
+            }
+
+            items(workouts, key = { it.id }) { plan ->
+                val steps = WorkoutFlattener.flatten(plan).size
+                FilledTonalButton(
+                    onClick = { launchWithPermissions { viewModel.startWorkout(plan.id) } },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = WearGuardColors.SurfaceCard,
+                        contentColor = WearGuardColors.TextPrimary
+                    ),
+                    label = {
+                        Text(
+                            text = plan.name.uppercase(),
+                            maxLines = 1
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = "$steps STEPS",
+                            style = WearGuardType.MetricHeader
+                        )
+                    }
+                )
+            }
+
+            if (pendingUploads > 0) {
+                item {
+                    OutlinedButton(
+                        onClick = { viewModel.retryUploads() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        label = {
+                            Text(
+                                text = "SYNC $pendingUploads PENDING RUNS",
+                                style = WearGuardType.MetricHeader.copy(color = WearGuardColors.Zone3)
+                            )
+                        }
+                    )
+                }
+            }
+
+            item {
+                OutlinedButton(
+                    onClick = onOpenReadiness,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    label = {
+                        Text(
+                            text = "WATCH READINESS",
+                            style = WearGuardType.MetricHeader
+                        )
+                    }
+                )
+            }
+        }
+    }
+}

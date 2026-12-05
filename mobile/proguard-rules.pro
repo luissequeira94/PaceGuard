@@ -1,0 +1,1 @@
+# PaceGuard Mobile Proguard Rules

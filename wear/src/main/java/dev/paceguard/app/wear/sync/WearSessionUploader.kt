@@ -1,0 +1,68 @@
+package dev.paceguard.app.wear.sync
+
+import android.content.Context
+import com.google.android.gms.wearable.Asset
+import com.google.android.gms.wearable.PutDataMapRequest
+import com.google.android.gms.wearable.Wearable
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.paceguard.app.wear.data.PendingUploadDao
+import dev.paceguard.app.wear.data.PendingUploadEntity
+import dev.paceguard.shared.model.SessionUploadEnvelope
+import dev.paceguard.shared.sync.DataLayerPaths
+import kotlinx.coroutines.tasks.await
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
+import java.util.zip.GZIPOutputStream
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class WearSessionUploader @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val pendingUploadDao: PendingUploadDao,
+    private val json: Json
+) {
+    private val dataClient by lazy { Wearable.getDataClient(context) }
+
+    suspend fun enqueueAndUpload(sessionId: String, envelope: SessionUploadEnvelope) {
+        val rawJson = json.encodeToString(envelope)
+        val entity = PendingUploadEntity(
+            sessionId = sessionId,
+            runMode = envelope.mode.name,
+            envelopeJson = rawJson,
+            createdAtEpochMs = System.currentTimeMillis(),
+            isUploaded = false
+        )
+        pendingUploadDao.upsert(entity)
+        uploadEntity(entity)
+    }
+
+    suspend fun retryPendingUploads() {
+        val pending = pendingUploadDao.getPending()
+        for (item in pending) {
+            uploadEntity(item)
+        }
+    }
+
+    private suspend fun uploadEntity(entity: PendingUploadEntity) {
+        runCatching {
+            val gzipped = ByteArrayOutputStream().use { baos ->
+                GZIPOutputStream(baos).use { gz ->
+                    gz.write(entity.envelopeJson.toByteArray(Charsets.UTF_8))
+                }
+                baos.toByteArray()
+            }
+            val asset = Asset.createFromBytes(gzipped)
+            val request = PutDataMapRequest.create(
+                "${DataLayerPaths.PATH_SESSION_UPLOAD_PREFIX}${entity.sessionId}"
+            ).apply {
+                dataMap.putAsset(DataLayerPaths.KEY_SESSION_ASSET, asset)
+                dataMap.putString(DataLayerPaths.KEY_SESSION_ID, entity.sessionId)
+                dataMap.putLong(DataLayerPaths.KEY_UPDATED_AT, System.currentTimeMillis())
+            }.asPutDataRequest().setUrgent()
+
+            dataClient.putDataItem(request).await()
+        }
+    }
+}
