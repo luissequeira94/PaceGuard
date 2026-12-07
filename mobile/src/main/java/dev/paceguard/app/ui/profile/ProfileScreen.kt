@@ -1,6 +1,7 @@
 package dev.paceguard.app.ui.profile
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,25 +23,25 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.paceguard.app.data.prefs.IntervalsIcuConfig
+import dev.paceguard.app.health.HcAvailability
+import dev.paceguard.app.health.HealthConnectManager
 import dev.paceguard.app.ui.theme.AdaptiveButtonPair
 import dev.paceguard.app.ui.theme.InstrumentCard
 import dev.paceguard.app.ui.theme.PaceGuardColors
@@ -51,17 +52,16 @@ import dev.paceguard.app.ui.theme.StatusPill
 import dev.paceguard.app.ui.theme.TacticalOutlinedButton
 import dev.paceguard.app.ui.theme.TacticalPrimaryButton
 import dev.paceguard.app.ui.theme.ZoneBadge
+import dev.paceguard.app.widget.WidgetDataFormatter
+import dev.paceguard.app.widget.WidgetTone
 import dev.paceguard.shared.engine.RunningAnalyticsMath
 import dev.paceguard.shared.model.DataSourceTag
-import dev.paceguard.shared.model.DistanceUnit
 import dev.paceguard.shared.model.TorsionalFeel
 import dev.paceguard.shared.model.ZoneBound
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-private val SYNC_WINDOW_OPTIONS = listOf(7, 14, 21, 30)
-private val SYNC_CADENCE_HOURS_OPTIONS = listOf(2, 3, 4, 6)
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -69,11 +69,15 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
     val context = LocalContext.current
     val profile by viewModel.profile.collectAsStateWithLifecycle()
     val zones by viewModel.zones.collectAsStateWithLifecycle()
-    val rules by viewModel.alertRules.collectAsStateWithLifecycle()
-    val intervalsConfig by viewModel.intervalsConfig.collectAsStateWithLifecycle()
-    val isSyncingIntervals by viewModel.isSyncingIntervals.collectAsStateWithLifecycle()
-    val intervalsStatusMsg by viewModel.intervalsStatusMessage.collectAsStateWithLifecycle()
     val shoes by viewModel.footwear.collectAsStateWithLifecycle()
+    val hcStats by viewModel.hcStats.collectAsStateWithLifecycle()
+    val isSyncingHealth by viewModel.isSyncingHealth.collectAsStateWithLifecycle()
+
+    val hcPermissionLauncher = rememberLauncherForActivityResult(
+        contract = PermissionController.createRequestPermissionResultContract()
+    ) {
+        viewModel.refreshHealthStats(force = true)
+    }
 
     val unit = profile.distanceUnit
     val unitLabel = RunningAnalyticsMath.unitLabel(unit)
@@ -90,11 +94,6 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
     var goalText by remember { mutableStateOf(profile.primaryGoal) }
     var footstrikeText by remember { mutableStateOf(profile.footstrikeNotes) }
     var injuryText by remember { mutableStateOf(profile.injuryNotes) }
-    var selectedUnit by remember { mutableStateOf(profile.distanceUnit) }
-
-    var breachSecText by remember { mutableStateOf(rules.breachDurationSec.toString()) }
-    var cooldownSecText by remember { mutableStateOf(rules.cooldownSec.toString()) }
-    var autoPauseEnabled by remember { mutableStateOf(rules.autoPauseEnabled) }
 
     LaunchedEffect(profile) {
         ageText = profile.age.toString()
@@ -108,19 +107,21 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
         goalText = profile.primaryGoal
         footstrikeText = profile.footstrikeNotes
         injuryText = profile.injuryNotes
-        selectedUnit = profile.distanceUnit
-    }
-
-    LaunchedEffect(rules) {
-        breachSecText = rules.breachDurationSec.toString()
-        cooldownSecText = rules.cooldownSec.toString()
-        autoPauseEnabled = rules.autoPauseEnabled
     }
 
     var showAthleteProfile by remember { mutableStateOf(false) }
     var showAddShoe by remember { mutableStateOf(false) }
     var showZoneEditor by remember { mutableStateOf(false) }
-    var showIntervals by remember { mutableStateOf(false) }
+
+    val recoveryModel = remember(hcStats) { WidgetDataFormatter.formatHcRecovery(hcStats) }
+    val activityModel = remember(hcStats, profile.dailyStepGoal, unit) {
+        WidgetDataFormatter.formatHcDailyActivity(
+            snapshot = hcStats,
+            stepGoal = profile.dailyStepGoal,
+            distanceUnit = unit
+        )
+    }
+    val sleepModel = remember(hcStats) { WidgetDataFormatter.formatHcSleep(hcStats) }
 
     LazyColumn(
         modifier = Modifier
@@ -129,6 +130,258 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Daily Health & Recovery (Health Connect)
+        item {
+            SectionHeader(
+                title = "DAILY HEALTH & RECOVERY",
+                trailing = {
+                    TacticalOutlinedButton(
+                        text = if (isSyncingHealth) "SYNCING..." else "SYNC",
+                        enabled = !isSyncingHealth,
+                        onClick = { viewModel.refreshHealthStats(force = true) }
+                    )
+                }
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            InstrumentCard(elevated = true) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusPill(
+                        text = "READINESS: ${recoveryModel.statusPill}",
+                        color = widgetToneColor(recoveryModel.statusTone)
+                    )
+                    StatusPill(
+                        text = "STEPS: ${activityModel.goalPill}",
+                        color = widgetToneColor(activityModel.goalTone)
+                    )
+                    val syncedMs = hcStats?.syncedAtEpochMs ?: 0L
+                    if (syncedMs > 0L) {
+                        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+                        Text(
+                            text = "SYNC ${fmt.format(Date(syncedMs))}",
+                            style = PaceGuardType.MetricHeader
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                val safeStepGoal = profile.dailyStepGoal.coerceAtLeast(1_000)
+                val stepProgress = ((hcStats?.todaySteps ?: 0L).toFloat() / safeStepGoal.toFloat()).coerceIn(0f, 1f)
+                val stepAccent = widgetToneColor(
+                    if (activityModel.goalTone == WidgetTone.MUTED) WidgetTone.PRIMARY else activityModel.goalTone
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Column {
+                        Text(
+                            text = "TODAY'S STEPS",
+                            style = PaceGuardType.MetricHeader
+                        )
+                        Text(
+                            text = activityModel.stepsText,
+                            style = PaceGuardType.NumericLarge.copy(color = stepAccent)
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "GOAL %,d".format(Locale.US, safeStepGoal),
+                            style = PaceGuardType.MetricHeader
+                        )
+                        hcStats?.sevenDayAvgSteps?.let { avgSteps ->
+                            Text(
+                                text = "7D AVG %,d".format(Locale.US, avgSteps),
+                                style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(PaceGuardColors.ElevatedSurface)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(stepProgress)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(widgetToneColor(activityModel.goalTone))
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                val hasPerm = hcStats?.hasAnyHealthPermission == true
+                val distValue = if (hasPerm && hcStats?.todayDistanceMeters != null) {
+                    "${RunningAnalyticsMath.formatDistance(hcStats!!.todayDistanceMeters!!, unit)} $unitLabel"
+                } else {
+                    "-- $unitLabel"
+                }
+                val activeKcalValue = hcStats?.todayActiveKcal?.takeIf { hasPerm && it >= 1.0 }
+                    ?.let { "${it.roundToInt()} KCAL" } ?: "-- KCAL"
+                val hrRangeValue = if (hasPerm && hcStats?.todayMinHrBpm != null && hcStats?.todayMaxHrBpm != null) {
+                    "${hcStats!!.todayMinHrBpm}–${hcStats!!.todayMaxHrBpm}"
+                } else {
+                    "--"
+                }
+                val sleepSubtext = when {
+                    sleepModel.pillText.contains("–") -> sleepModel.pillText
+                    hcStats?.sevenDayAvgSleepMinutes != null ->
+                        "7D AVG ${WidgetDataFormatter.formatMinutesCompact(hcStats!!.sevenDayAvgSleepMinutes!!)}"
+                    else -> "LAST NIGHT"
+                }
+                val rhrSubtext = hcStats?.sevenDayAvgRhrBpm?.let { "7D AVG $it" } ?: "LATEST"
+                val thirdSubtext = if (recoveryModel.thirdLabel == "HRV" && hcStats?.sevenDayAvgHrvRmssdMs != null) {
+                    "7D AVG ${hcStats!!.sevenDayAvgHrvRmssdMs!!.roundToInt()} MS"
+                } else {
+                    "HEALTH CONNECT"
+                }
+
+                ResponsiveGrid(
+                    normalColumns = 3,
+                    largeFontColumns = 2,
+                    horizontalSpacing = 8.dp,
+                    verticalSpacing = 8.dp,
+                    items = listOf(
+                        { mod ->
+                            HealthStatTile(
+                                label = "DISTANCE",
+                                value = distValue,
+                                subtext = "TODAY",
+                                valueColor = PaceGuardColors.TextPrimary,
+                                modifier = mod
+                            )
+                        },
+                        { mod ->
+                            HealthStatTile(
+                                label = "ACTIVE",
+                                value = activeKcalValue,
+                                subtext = "BURNED",
+                                valueColor = PaceGuardColors.Zone2,
+                                modifier = mod
+                            )
+                        },
+                        { mod ->
+                            HealthStatTile(
+                                label = "HR RANGE",
+                                value = hrRangeValue,
+                                subtext = "TODAY BPM",
+                                valueColor = PaceGuardColors.TextPrimary,
+                                modifier = mod
+                            )
+                        },
+                        { mod ->
+                            HealthStatTile(
+                                label = "SLEEP",
+                                value = recoveryModel.sleepText,
+                                subtext = sleepSubtext,
+                                valueColor = widgetToneColor(recoveryModel.sleepTone),
+                                modifier = mod
+                            )
+                        },
+                        { mod ->
+                            HealthStatTile(
+                                label = "RESTING HR",
+                                value = recoveryModel.rhrText,
+                                subtext = rhrSubtext,
+                                valueColor = widgetToneColor(recoveryModel.rhrTone),
+                                modifier = mod
+                            )
+                        },
+                        { mod ->
+                            HealthStatTile(
+                                label = recoveryModel.thirdLabel,
+                                value = recoveryModel.thirdText,
+                                subtext = thirdSubtext,
+                                valueColor = widgetToneColor(recoveryModel.thirdTone),
+                                modifier = mod
+                            )
+                        }
+                    )
+                )
+
+                val deepMin = hcStats?.lastSleepDeepMinutes
+                val remMin = hcStats?.lastSleepRemMinutes
+                val lightMin = hcStats?.lastSleepLightMinutes
+                val avgSleepMin = hcStats?.sevenDayAvgSleepMinutes
+                if (hasPerm && (deepMin != null || remMin != null || lightMin != null || avgSleepMin != null)) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        color = PaceGuardColors.ElevatedSurface,
+                        border = BorderStroke(1.dp, PaceGuardColors.HairlineBorder)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                            Text(
+                                text = "SLEEP BREAKDOWN",
+                                style = PaceGuardType.MetricHeader
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                deepMin?.let {
+                                    Text(
+                                        text = "DEEP ${WidgetDataFormatter.formatMinutesCompact(it)}",
+                                        style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.Zone2)
+                                    )
+                                }
+                                remMin?.let {
+                                    Text(
+                                        text = "REM ${WidgetDataFormatter.formatMinutesCompact(it)}",
+                                        style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.SignalLime)
+                                    )
+                                }
+                                lightMin?.let {
+                                    Text(
+                                        text = "LIGHT ${WidgetDataFormatter.formatMinutesCompact(it)}",
+                                        style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary)
+                                    )
+                                }
+                                avgSleepMin?.let {
+                                    Text(
+                                        text = "7D AVG ${WidgetDataFormatter.formatMinutesCompact(it)}",
+                                        style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!hasPerm) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Grant Health Connect read permissions to display daily steps, sleep stages, resting HR, HRV, and active calories.",
+                        style = PaceGuardType.MaterialTypography.bodySmall
+                    )
+                    if (viewModel.hcAvailability == HcAvailability.AVAILABLE) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TacticalPrimaryButton(
+                            text = "GRANT HEALTH CONNECT",
+                            onClick = {
+                                hcPermissionLauncher.launch(HealthConnectManager.ALL_REQUESTABLE_PERMISSIONS)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+
         item {
             SectionHeader(
                 title = "ATHLETE PHYSIOLOGY",
@@ -150,13 +403,6 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                     StatusPill(
                         text = "WT: ${profile.weightSource.name} // RHR: ${profile.restingHrSource.name}"
                     )
-                    StatusPill(
-                        text = "UNITS: $unitLabel",
-                        color = PaceGuardColors.SignalLime
-                    )
-                    if (rules.autoPauseEnabled) {
-                        StatusPill(text = "AUTO-PAUSE ON", color = PaceGuardColors.Zone2)
-                    }
                     profile.thresholdPaceSecPerKm?.let { tp ->
                         StatusPill(
                             text = "THRESHOLD PACE: ${RunningAnalyticsMath.formatPace(tp, unit)} $paceUnitLabel",
@@ -270,76 +516,6 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                     ProfileTextField(value = footstrikeText, onValueChange = { footstrikeText = it }, label = "FOOTSTRIKE NOTES")
                     Spacer(modifier = Modifier.height(8.dp))
                     ProfileTextField(value = injuryText, onValueChange = { injuryText = it }, label = "INJURY / TENDON NOTES")
-                    Spacer(modifier = Modifier.height(10.dp))
-                    ResponsiveGrid(
-                        normalColumns = 2,
-                        largeFontColumns = 2,
-                        horizontalSpacing = 8.dp,
-                        verticalSpacing = 8.dp,
-                        items = listOf(
-                            { mod ->
-                                ProfileNumberField(
-                                    value = breachSecText,
-                                    onValueChange = { breachSecText = it.filter(Char::isDigit) },
-                                    label = "ALERT BREACH (S)",
-                                    modifier = mod
-                                )
-                            },
-                            { mod ->
-                                ProfileNumberField(
-                                    value = cooldownSecText,
-                                    onValueChange = { cooldownSecText = it.filter(Char::isDigit) },
-                                    label = "COOLDOWN (S)",
-                                    modifier = mod
-                                )
-                            }
-                        )
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("DISTANCE UNIT", style = PaceGuardType.MetricHeader)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        DistanceUnit.entries.forEach { opt ->
-                            val isSelected = selectedUnit == opt
-                            Surface(
-                                modifier = Modifier.clickable { selectedUnit = opt },
-                                shape = RoundedCornerShape(4.dp),
-                                color = if (isSelected) PaceGuardColors.SignalLime.copy(alpha = 0.16f) else PaceGuardColors.SurfaceCard,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSelected) PaceGuardColors.SignalLime else PaceGuardColors.HairlineBorder
-                                )
-                            ) {
-                                Text(
-                                    text = if (opt == DistanceUnit.KM) "KILOMETERS (KM)" else "MILES (MI)",
-                                    style = PaceGuardType.MetricHeader.copy(
-                                        color = if (isSelected) PaceGuardColors.SignalLime else PaceGuardColors.TextSecondary
-                                    ),
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "AUTO-PAUSE WATCH WHEN STOPPED",
-                            style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(
-                            checked = autoPauseEnabled,
-                            onCheckedChange = { autoPauseEnabled = it }
-                        )
-                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
                     TacticalPrimaryButton(
@@ -360,17 +536,9 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                                 strideLengthCeilingMeters = strideText.toDoubleOrNull() ?: profile.strideLengthCeilingMeters,
                                 primaryGoal = goalText,
                                 footstrikeNotes = footstrikeText,
-                                injuryNotes = injuryText,
-                                distanceUnit = selectedUnit
+                                injuryNotes = injuryText
                             )
                             viewModel.saveProfile(updated)
-                            viewModel.saveAlertRules(
-                                rules.copy(
-                                    breachDurationSec = (breachSecText.toIntOrNull() ?: 12).coerceIn(3, 60),
-                                    cooldownSec = (cooldownSecText.toIntOrNull() ?: 45).coerceIn(10, 300),
-                                    autoPauseEnabled = autoPauseEnabled
-                                )
-                            )
                             showAthleteProfile = false
                             Toast.makeText(context, "PROFILE SAVED", Toast.LENGTH_SHORT).show()
                         },
@@ -467,241 +635,6 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                                     )
                                     showZoneEditor = false
                                 },
-                                modifier = mod
-                            )
-                        }
-                    )
-                }
-            }
-        }
-
-        // Intervals.icu Training Sync
-        item {
-            val intervalsBadge = when {
-                intervalsConfig.lastSyncError != null -> "SYNC ERROR"
-                intervalsConfig.enabled && intervalsConfig.apiKey.isNotBlank() -> "CONNECTED"
-                else -> "NOT CONFIGURED"
-            }
-            val intervalsBadgeColor = when {
-                intervalsConfig.lastSyncError != null -> PaceGuardColors.Zone5
-                intervalsConfig.enabled && intervalsConfig.apiKey.isNotBlank() -> PaceGuardColors.SignalLime
-                else -> PaceGuardColors.TextSecondary
-            }
-
-            SectionHeader(
-                title = "INTERVALS.ICU TRAINING SYNC",
-                trailing = {
-                    TacticalOutlinedButton(
-                        text = if (showIntervals) "HIDE" else "CONFIGURE",
-                        onClick = { showIntervals = !showIntervals },
-                        borderColor = PaceGuardColors.Zone2,
-                        contentColor = PaceGuardColors.Zone2
-                    )
-                }
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            InstrumentCard(elevated = showIntervals) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
-                ) {
-                    StatusPill(text = intervalsBadge, color = intervalsBadgeColor)
-                    if (intervalsConfig.enabled && intervalsConfig.apiKey.isNotBlank()) {
-                        StatusPill(
-                            text = "AUTO EVERY ${intervalsConfig.syncIntervalHours}H${if (intervalsConfig.autoPushToWatch) " • WATCH PUSH ON" else ""}",
-                            color = PaceGuardColors.Zone2
-                        )
-                    }
-                    if (intervalsConfig.lastSyncedEpochMs > 0L) {
-                        val fmt = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault())
-                        Text(
-                            text = "LAST SYNC ${fmt.format(Date(intervalsConfig.lastSyncedEpochMs)).uppercase()}",
-                            style = PaceGuardType.MetricHeader
-                        )
-                    }
-                }
-                val summaryLine = intervalsStatusMsg ?: intervalsConfig.lastSyncSummary
-                if (!summaryLine.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = summaryLine,
-                        style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.SignalLime)
-                    )
-                }
-                if (!intervalsConfig.lastSyncError.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = intervalsConfig.lastSyncError!!,
-                        style = PaceGuardType.MaterialTypography.bodySmall.copy(color = PaceGuardColors.Zone5)
-                    )
-                }
-
-                if (showIntervals) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    var icuEnabled by remember(intervalsConfig) { mutableStateOf(intervalsConfig.enabled) }
-                    var icuAthleteId by remember(intervalsConfig) { mutableStateOf(intervalsConfig.athleteId) }
-                    var icuApiKey by remember(intervalsConfig) { mutableStateOf(intervalsConfig.apiKey) }
-                    var showApiKey by remember { mutableStateOf(false) }
-                    var daysAhead by remember(intervalsConfig) { mutableIntStateOf(intervalsConfig.syncDaysAhead) }
-                    var syncIntervalHours by remember(intervalsConfig) { mutableIntStateOf(intervalsConfig.syncIntervalHours) }
-                    var syncProfileAndZones by remember(intervalsConfig) { mutableStateOf(intervalsConfig.syncProfileAndZones) }
-                    var autoPushToWatch by remember(intervalsConfig) { mutableStateOf(intervalsConfig.autoPushToWatch) }
-
-                    fun buildPendingConfig(): IntervalsIcuConfig = intervalsConfig.copy(
-                        enabled = icuEnabled,
-                        athleteId = icuAthleteId.trim().ifBlank { "0" },
-                        apiKey = icuApiKey.trim(),
-                        syncDaysAhead = daysAhead,
-                        syncIntervalHours = syncIntervalHours,
-                        syncProfileAndZones = syncProfileAndZones,
-                        autoPushToWatch = autoPushToWatch
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "ENABLE AUTO BACKGROUND SYNC",
-                            style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(checked = icuEnabled, onCheckedChange = { icuEnabled = it })
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    ProfileTextField(
-                        value = icuAthleteId,
-                        onValueChange = { icuAthleteId = it },
-                        label = "ATHLETE ID (DEFAULT: 0)"
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = icuApiKey,
-                        onValueChange = { icuApiKey = it },
-                        label = { Text("API KEY (ENCRYPTED ON DEVICE)", style = PaceGuardType.MetricHeader) },
-                        visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PaceGuardColors.SignalLime,
-                            unfocusedBorderColor = PaceGuardColors.HairlineBorder,
-                            focusedTextColor = PaceGuardColors.TextPrimary,
-                            unfocusedTextColor = PaceGuardColors.TextPrimary
-                        )
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    TacticalOutlinedButton(
-                        text = if (showApiKey) "HIDE API KEY" else "SHOW API KEY",
-                        onClick = { showApiKey = !showApiKey }
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("PLAN HORIZON (DAYS AHEAD)", style = PaceGuardType.MetricHeader)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        SYNC_WINDOW_OPTIONS.forEach { d ->
-                            val selected = daysAhead == d
-                            Surface(
-                                modifier = Modifier.clickable { daysAhead = d },
-                                shape = RoundedCornerShape(4.dp),
-                                color = if (selected) PaceGuardColors.SignalLime.copy(alpha = 0.16f) else PaceGuardColors.SurfaceCard,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) PaceGuardColors.SignalLime else PaceGuardColors.HairlineBorder
-                                )
-                            ) {
-                                Text(
-                                    text = "${d}D",
-                                    style = PaceGuardType.MetricHeader.copy(
-                                        color = if (selected) PaceGuardColors.SignalLime else PaceGuardColors.TextSecondary
-                                    ),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("AUTO-SYNC EVERY", style = PaceGuardType.MetricHeader)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        SYNC_CADENCE_HOURS_OPTIONS.forEach { hrs ->
-                            val selected = syncIntervalHours == hrs
-                            Surface(
-                                modifier = Modifier.clickable { syncIntervalHours = hrs },
-                                shape = RoundedCornerShape(4.dp),
-                                color = if (selected) PaceGuardColors.SignalLime.copy(alpha = 0.16f) else PaceGuardColors.SurfaceCard,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) PaceGuardColors.SignalLime else PaceGuardColors.HairlineBorder
-                                )
-                            ) {
-                                Text(
-                                    text = "${hrs}H",
-                                    style = PaceGuardType.MetricHeader.copy(
-                                        color = if (selected) PaceGuardColors.SignalLime else PaceGuardColors.TextSecondary
-                                    ),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "IMPORT RUN LTHR, ZONES & THRESHOLD PACE",
-                            style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(checked = syncProfileAndZones, onCheckedChange = { syncProfileAndZones = it })
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "AUTO-PUSH SYNCED PLAN TO WATCH",
-                            style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(checked = autoPushToWatch, onCheckedChange = { autoPushToWatch = it })
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    AdaptiveButtonPair(
-                        first = { mod ->
-                            TacticalOutlinedButton(
-                                text = "SAVE CONFIG",
-                                onClick = {
-                                    viewModel.saveIntervalsConfig(buildPendingConfig())
-                                    Toast.makeText(context, "INTERVALS.ICU SAVED", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = mod
-                            )
-                        },
-                        second = { mod ->
-                            TacticalPrimaryButton(
-                                text = if (isSyncingIntervals) "SYNCING..." else "SYNC NOW",
-                                enabled = !isSyncingIntervals,
-                                onClick = { viewModel.syncIntervalsNow(buildPendingConfig()) },
                                 modifier = mod
                             )
                         }
@@ -933,4 +866,56 @@ private fun ProfileTextField(
             unfocusedTextColor = PaceGuardColors.TextPrimary
         )
     )
+}
+
+@Composable
+private fun widgetToneColor(tone: WidgetTone): Color = when (tone) {
+    WidgetTone.LIME -> PaceGuardColors.SignalLime
+    WidgetTone.CYAN -> PaceGuardColors.Zone2
+    WidgetTone.AMBER -> PaceGuardColors.Zone3
+    WidgetTone.PRIMARY -> PaceGuardColors.TextPrimary
+    WidgetTone.MUTED -> PaceGuardColors.TextSecondary
+}
+
+@Composable
+private fun HealthStatTile(
+    label: String,
+    value: String,
+    subtext: String?,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = PaceGuardColors.ElevatedSurface,
+        border = BorderStroke(1.dp, PaceGuardColors.HairlineBorder)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Text(
+                text = label,
+                style = PaceGuardType.MetricHeader,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = value,
+                style = PaceGuardType.NumericMedium.copy(color = valueColor),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtext.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(
+                    text = subtext,
+                    style = PaceGuardType.MaterialTypography.labelSmall.copy(
+                        color = PaceGuardColors.TextSecondary
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }

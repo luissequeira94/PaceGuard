@@ -145,9 +145,12 @@ class GpsPaceSmoother(
         } else {
             null
         }
+        val effectiveDoppler = dopplerAvg?.takeIf {
+            it >= 0.25 || haversineSpeedMps < minMovingSpeedMps
+        }
         val speedMps = when {
-            dopplerAvg != null && totalDeltaMs >= 3_000L -> 0.55 * dopplerAvg + 0.45 * haversineSpeedMps
-            dopplerAvg != null -> dopplerAvg
+            effectiveDoppler != null && totalDeltaMs >= 3_000L -> 0.55 * effectiveDoppler + 0.45 * haversineSpeedMps
+            effectiveDoppler != null -> effectiveDoppler
             else -> haversineSpeedMps
         }
         val paceSecPerKm = if (speedMps >= minMovingSpeedMps) {

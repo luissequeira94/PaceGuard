@@ -7,4 +7,5 @@
     <color name="pg_text_secondary">#AAB3C0</color>
     <color name="pg_signal_lime">#C4F82A</color>
     <color name="pg_zone2">#22D3EE</color>
+    <color name="pg_zone3">#F59E0B</color>
 </resources>

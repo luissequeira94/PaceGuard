@@ -8,13 +8,11 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.paceguard.app.data.local.FootwearDao
 import dev.paceguard.app.data.local.FootwearEntity
 import dev.paceguard.app.data.prefs.AthletePreferencesRepository
-import dev.paceguard.app.data.prefs.ByokConfig
-import dev.paceguard.app.data.prefs.IntervalsIcuConfig
-import dev.paceguard.app.intervals.IntervalsIcuSyncRepository
-import dev.paceguard.app.intervals.IntervalsIcuSyncWorker
+import dev.paceguard.app.health.HcAvailability
+import dev.paceguard.app.health.HealthConnectManager
+import dev.paceguard.app.health.HealthConnectStatsSnapshot
 import dev.paceguard.app.widget.PaceGuardWidgetUpdater
 import dev.paceguard.shared.engine.HeartRateZoneCalculator
-import dev.paceguard.shared.model.AlertRules
 import dev.paceguard.shared.model.AthleteProfile
 import dev.paceguard.shared.model.HeartRateZones
 import dev.paceguard.shared.model.TorsionalFeel
@@ -32,7 +30,7 @@ class ProfileViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val prefsRepo: AthletePreferencesRepository,
     private val footwearDao: FootwearDao,
-    private val intervalsSyncRepo: IntervalsIcuSyncRepository
+    private val healthConnectManager: HealthConnectManager
 ) : ViewModel() {
 
     val profile: StateFlow<AthleteProfile> = prefsRepo.profileFlow
@@ -45,23 +43,42 @@ class ProfileViewModel @Inject constructor(
             HeartRateZoneCalculator.calculateKarvonenZones(56, 188)
         )
 
-    val alertRules: StateFlow<AlertRules> = prefsRepo.alertRulesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AlertRules())
-
-    val byokConfig: StateFlow<ByokConfig> = prefsRepo.byokConfigFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ByokConfig())
-
-    val intervalsConfig: StateFlow<IntervalsIcuConfig> = prefsRepo.intervalsIcuConfigFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), IntervalsIcuConfig())
-
-    private val _isSyncingIntervals = MutableStateFlow(false)
-    val isSyncingIntervals: StateFlow<Boolean> = _isSyncingIntervals.asStateFlow()
-
-    private val _intervalsStatusMessage = MutableStateFlow<String?>(null)
-    val intervalsStatusMessage: StateFlow<String?> = _intervalsStatusMessage.asStateFlow()
-
     val footwear: StateFlow<List<FootwearEntity>> = footwearDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val hcStats: StateFlow<HealthConnectStatsSnapshot?> = prefsRepo.hcStatsSnapshotFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _isSyncingHealth = MutableStateFlow(false)
+    val isSyncingHealth: StateFlow<Boolean> = _isSyncingHealth.asStateFlow()
+
+    val hcAvailability: HcAvailability
+        get() = healthConnectManager.checkAvailability()
+
+    init {
+        refreshHealthStats(force = false)
+    }
+
+    fun refreshHealthStats(force: Boolean = true) {
+        if (_isSyncingHealth.value) return
+        viewModelScope.launch {
+            if (!force) {
+                val cached = prefsRepo.getHcStatsSnapshot()
+                val staleMs = 15 * 60 * 1000L
+                val isFresh = cached != null &&
+                    cached.hasAnyHealthPermission &&
+                    (System.currentTimeMillis() - cached.syncedAtEpochMs) <= staleMs
+                if (isFresh) return@launch
+            }
+            _isSyncingHealth.value = true
+            try {
+                runCatching { healthConnectManager.syncDailyHealthStats() }
+                PaceGuardWidgetUpdater.requestRefreshAsync(context)
+            } finally {
+                _isSyncingHealth.value = false
+            }
+        }
+    }
 
     fun saveProfile(updated: AthleteProfile) {
         viewModelScope.launch {
@@ -79,56 +96,6 @@ class ProfileViewModel @Inject constructor(
     fun resetZonesToKarvonen() {
         viewModelScope.launch {
             prefsRepo.resetZonesToKarvonen()
-        }
-    }
-
-    fun saveAlertRules(rules: AlertRules) {
-        viewModelScope.launch {
-            prefsRepo.saveAlertRules(rules)
-        }
-    }
-
-    fun saveByokConfig(config: ByokConfig) {
-        viewModelScope.launch {
-            prefsRepo.saveByokConfig(config)
-        }
-    }
-
-    fun saveIntervalsConfig(config: IntervalsIcuConfig) {
-        viewModelScope.launch {
-            prefsRepo.saveIntervalsIcuConfig(config)
-            applyPeriodicSchedule(config)
-            _intervalsStatusMessage.value = if (config.enabled && config.apiKey.isNotBlank()) {
-                "INTERVALS.ICU SAVED • AUTO EVERY ${config.syncIntervalHours}H"
-            } else {
-                "INTERVALS.ICU CONFIG SAVED"
-            }
-        }
-    }
-
-    fun syncIntervalsNow(pendingConfig: IntervalsIcuConfig? = null) {
-        if (_isSyncingIntervals.value) return
-        viewModelScope.launch {
-            _isSyncingIntervals.value = true
-            _intervalsStatusMessage.value = "SYNCING INTERVALS.ICU..."
-            if (pendingConfig != null) {
-                prefsRepo.saveIntervalsIcuConfig(pendingConfig)
-                applyPeriodicSchedule(pendingConfig)
-            }
-            val result = intervalsSyncRepo.syncNow()
-            _intervalsStatusMessage.value = result.fold(
-                onSuccess = { it.summary },
-                onFailure = { "SYNC FAILED: ${it.message ?: "UNKNOWN ERROR"}" }
-            )
-            _isSyncingIntervals.value = false
-        }
-    }
-
-    private fun applyPeriodicSchedule(config: IntervalsIcuConfig) {
-        if (config.enabled && config.apiKey.isNotBlank()) {
-            IntervalsIcuSyncWorker.schedulePeriodic(context, config.syncIntervalHours.toLong())
-        } else {
-            IntervalsIcuSyncWorker.cancelPeriodic(context)
         }
     }
 

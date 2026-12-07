@@ -75,13 +75,17 @@ fun ActiveRunScreen(
     }
 
     HorizontalPagerScaffold(pagerState = pagerState) {
-        HorizontalPager(state = pagerState) { page ->
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 0
+        ) { page ->
             ScreenScaffold {
                 when (page) {
                     0 -> PrimaryCockpitPage(state = state)
                     1 -> TelemetryDetailPage(state = state)
                     else -> ControlsPage(
-                        state = state,
+                        isPaused = state.isPaused,
+                        isVoiceMuted = state.isVoiceMuted,
                         onPauseResume = { viewModel.pauseOrResume() },
                         onSkip = { viewModel.skipBlock() },
                         onToggleMute = { viewModel.toggleMute() },
@@ -151,19 +155,19 @@ private fun PrimaryCockpitPage(state: ActiveRunUiState) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 18.dp, vertical = 15.dp),
+                .padding(horizontal = 18.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             // Compact Top Header: Pause badge OR Block label + GPS state
             TopCockpitHeader(state = state)
 
-            // Center 2x2 Color-Coded Running Metric Grid
+            // Upper Row (PACE | HR) + Center Hero ELAPSED Time + Lower Row (LEFT/CADENCE | DIST)
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp)
+                    .padding(vertical = 2.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -211,31 +215,92 @@ private fun PrimaryCockpitPage(state: ActiveRunUiState) {
                         .background(WearGuardColors.HairlineBorder)
                 )
 
+                // Center Hero Band: Total Exercise Time Since Routine Start
+                val totalElapsedColor = if (state.isPaused) WearGuardColors.TextMuted else WearGuardColors.SignalLime
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "ELAPSED",
+                        style = WearGuardType.MetricHeader.copy(
+                            color = if (state.isPaused) WearGuardColors.TextMuted else WearGuardColors.TextSecondary
+                        ),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = RunningAnalyticsMath.formatDuration(state.totalElapsedSec),
+                        style = WearGuardType.CockpitSecondary.copy(
+                            fontSize = 24.sp,
+                            lineHeight = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = totalElapsedColor
+                        ),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(WearGuardColors.HairlineBorder)
+                )
+
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
                     val isTimed = state.isTimedBlock && state.blockRemainingSec != null
-                    val timeLabel = if (isTimed) "LEFT" else "TIME"
-                    val timeValue = if (isTimed) {
-                        RunningAnalyticsMath.formatDuration(state.blockRemainingSec!!)
-                    } else {
-                        RunningAnalyticsMath.formatDuration(state.totalElapsedSec)
+                    val leftLabel: String
+                    val leftValue: String
+                    val leftColor: Color
+                    val leftBgAlpha: Float
+                    when {
+                        isTimed -> {
+                            val rem = state.blockRemainingSec!!
+                            leftLabel = "LEFT"
+                            leftValue = RunningAnalyticsMath.formatDuration(rem)
+                            leftColor = when {
+                                state.isPaused -> WearGuardColors.TextMuted
+                                rem <= 10L -> WearGuardColors.Zone3
+                                else -> WearGuardColors.TextPrimary
+                            }
+                            leftBgAlpha = if (!state.isPaused && rem <= 10L) 0.14f else 0f
+                        }
+                        state.blockRemainingMeters != null -> {
+                            leftLabel = "LEFT $distUnit"
+                            leftValue = RunningAnalyticsMath.formatDistance(state.blockRemainingMeters, unit)
+                            leftColor = if (state.isPaused) WearGuardColors.TextMuted else WearGuardColors.TextPrimary
+                            leftBgAlpha = 0f
+                        }
+                        else -> {
+                            val cadenceLow = state.targetCadenceFloorSpm != null &&
+                                state.liveCadenceSpm in 1 until state.targetCadenceFloorSpm
+                            leftLabel = "CADENCE"
+                            leftValue = if (state.liveCadenceSpm > 0) "${state.liveCadenceSpm}" else "--"
+                            leftColor = when {
+                                state.isPaused -> WearGuardColors.TextMuted
+                                cadenceLow -> WearGuardColors.Zone3
+                                else -> WearGuardColors.TextPrimary
+                            }
+                            leftBgAlpha = if (!state.isPaused && cadenceLow) 0.14f else 0f
+                        }
                     }
-                    val timeColor = when {
-                        state.isPaused -> WearGuardColors.TextMuted
-                        isTimed && (state.blockRemainingSec ?: Long.MAX_VALUE) <= 10L -> WearGuardColors.Zone3
-                        else -> WearGuardColors.TextPrimary
-                    }
-                    val timeBgAlpha = if (isTimed && !state.isPaused && (state.blockRemainingSec ?: Long.MAX_VALUE) <= 10L) 0.14f else 0f
 
                     GridMetricCell(
                         modifier = Modifier.weight(1f).fillMaxHeight(),
-                        label = timeLabel,
-                        value = timeValue,
-                        accentColor = timeColor,
-                        bgTintAlpha = timeBgAlpha
+                        label = leftLabel,
+                        value = leftValue,
+                        accentColor = leftColor,
+                        bgTintAlpha = leftBgAlpha
                     )
 
                     Box(
@@ -265,7 +330,6 @@ private fun PrimaryCockpitPage(state: ActiveRunUiState) {
 @Composable
 private fun TopCockpitHeader(state: ActiveRunUiState) {
     when {
-        state.isAutoPaused -> StatusHeaderBadge("AUTO-PAUSE", WearGuardColors.Zone3)
         state.isPaused -> StatusHeaderBadge("PAUSED", WearGuardColors.Zone3)
         else -> {
             Row(
@@ -344,8 +408,8 @@ private fun GridMetricCell(
         Text(
             text = value,
             style = WearGuardType.CockpitSecondary.copy(
-                fontSize = 22.sp,
-                lineHeight = 25.sp,
+                fontSize = 19.sp,
+                lineHeight = 22.sp,
                 fontWeight = FontWeight.Bold,
                 color = accentColor
             ),
@@ -509,7 +573,7 @@ private fun resolvePlanRingColor(
     paceEval: MetricEval,
     hrEval: MetricEval
 ): Color {
-    if (state.isPaused || state.isAutoPaused) return WearGuardColors.TextMuted
+    if (state.isPaused) return WearGuardColors.TextMuted
 
     val cadenceLow = state.targetCadenceFloorSpm != null &&
         state.liveCadenceSpm in 1 until state.targetCadenceFloorSpm
@@ -621,7 +685,8 @@ private fun DetailMetric(
 
 @Composable
 private fun ControlsPage(
-    state: ActiveRunUiState,
+    isPaused: Boolean,
+    isVoiceMuted: Boolean,
     onPauseResume: () -> Unit,
     onSkip: () -> Unit,
     onToggleMute: () -> Unit,
@@ -658,10 +723,10 @@ private fun ControlsPage(
             onClick = onPauseResume,
             modifier = Modifier.fillMaxWidth().height(38.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (state.isPaused) WearGuardColors.SignalLime else WearGuardColors.ElevatedSurface,
-                contentColor = if (state.isPaused) WearGuardColors.SignalLimeInk else WearGuardColors.TextPrimary
+                containerColor = if (isPaused) WearGuardColors.SignalLime else WearGuardColors.ElevatedSurface,
+                contentColor = if (isPaused) WearGuardColors.SignalLimeInk else WearGuardColors.TextPrimary
             ),
-            label = { Text(if (state.isPaused) "RESUME" else "PAUSE") }
+            label = { Text(if (isPaused) "RESUME" else "PAUSE") }
         )
 
         Row(
@@ -682,9 +747,9 @@ private fun ControlsPage(
                 modifier = Modifier.weight(1f).height(38.dp),
                 colors = ButtonDefaults.filledTonalButtonColors(
                     containerColor = WearGuardColors.SurfaceCard,
-                    contentColor = if (state.isVoiceMuted) WearGuardColors.Zone3 else WearGuardColors.TextPrimary
+                    contentColor = if (isVoiceMuted) WearGuardColors.Zone3 else WearGuardColors.TextPrimary
                 ),
-                label = { Text(if (state.isVoiceMuted) "MUTED" else "VOICE ON") }
+                label = { Text(if (isVoiceMuted) "MUTED" else "VOICE ON") }
             )
         }
 

@@ -8,6 +8,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import dev.paceguard.shared.model.RunMode
 import kotlinx.coroutines.flow.Flow
 
@@ -51,6 +52,12 @@ interface SyncedWorkoutDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(items: List<SyncedWorkoutEntity>)
+
+    @Transaction
+    suspend fun replaceAll(items: List<SyncedWorkoutEntity>) {
+        clearAll()
+        insertAll(items)
+    }
 }
 
 @Dao

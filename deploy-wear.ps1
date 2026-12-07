@@ -44,6 +44,8 @@ param(
 
     [switch]$SkipBuild,
 
+    [switch]$DebugBuild,
+
     [string]$PairPort,
 
     [string]$PairCode,
@@ -134,13 +136,19 @@ if ($connectPort -notmatch '^\d+$') {
 }
 
 $serial = "$watchIp`:$connectPort"
-$apkPath = Join-Path $repoRoot 'wear\build\outputs\apk\debug\wear-debug.apk'
+if ($DebugBuild) {
+    $gradleTask = ':wear:assembleDebug'
+    $apkPath = Join-Path $repoRoot 'wear\build\outputs\apk\debug\wear-debug.apk'
+} else {
+    $gradleTask = ':wear:assembleRelease'
+    $apkPath = Join-Path $repoRoot 'wear\build\outputs\apk\release\wear-release.apk'
+}
 
 if (-not $SkipBuild) {
-    Write-Host "[1/4] Building :wear:assembleDebug..." -ForegroundColor Cyan
+    Write-Host "[1/4] Building $gradleTask..." -ForegroundColor Cyan
     Push-Location $repoRoot
     try {
-        & (Join-Path $repoRoot 'gradlew.bat') ':wear:assembleDebug'
+        & (Join-Path $repoRoot 'gradlew.bat') $gradleTask
         if ($LASTEXITCODE -ne 0) {
             Write-Error "Gradle build failed (exit code $LASTEXITCODE)."
             exit $LASTEXITCODE
@@ -207,6 +215,9 @@ try {
         Write-Error "pm install failed (exit code $LASTEXITCODE)."
         exit $LASTEXITCODE
     }
+
+    Write-Host "Optimizing on-device ART profile..." -ForegroundColor DarkCyan
+    & $adb -s $serial shell cmd package compile -m speed-profile -f dev.paceguard.app 2>$null | Out-Null
 } finally {
     & $adb -s $serial shell rm -f $remoteApk 2>$null | Out-Null
 }

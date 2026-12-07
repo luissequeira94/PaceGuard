@@ -138,4 +138,46 @@ class GpsPaceSmootherTest {
         val resume = smoother.onFix(GpsFix(baseLat + 0.005, baseLon, accuracyMeters = 5f, timestampMs = 30_000L))
         assertEquals(distBeforePause, resume.cumulativeDistanceMeters, 0.001)
     }
+
+    @Test
+    fun `zero doppler speed does not suppress valid haversine running pace`() {
+        val smoother = GpsPaceSmoother(maxAccuracyMeters = 65f, maxPlausibleSpeedMps = 9.0)
+        val stepLat = 0.000027 // ~3.0 m/s
+        for (sec in 0..5) {
+            smoother.onFix(
+                GpsFix(
+                    lat = baseLat + sec * stepLat,
+                    lon = baseLon,
+                    accuracyMeters = 12f,
+                    timestampMs = sec * 1_000L,
+                    speedMps = 0.0f
+                )
+            )
+        }
+        val snap = smoother.currentSnapshot(5_000L)
+        assertTrue(snap.cumulativeDistanceMeters in 13.5..16.5)
+        assertNotNull(snap.smoothedPaceSecPerKm)
+        assertTrue(snap.smoothedPaceSecPerKm!! in 320..345)
+    }
+
+    @Test
+    fun `accepts typical wrist GPS accuracy up to 65m and accumulates distance and pace`() {
+        val smoother = GpsPaceSmoother(maxAccuracyMeters = 65f, maxPlausibleSpeedMps = 9.0)
+        val stepLat = 0.00003 // ~3.33 m/s
+        for (sec in 0..5) {
+            smoother.onFix(
+                GpsFix(
+                    lat = baseLat + sec * stepLat,
+                    lon = baseLon,
+                    accuracyMeters = 45f,
+                    timestampMs = sec * 1_000L
+                )
+            )
+        }
+        val snap = smoother.currentSnapshot(5_000L)
+        assertEquals(6, snap.acceptedFixes)
+        assertEquals(0, snap.rejectedFixes)
+        assertTrue(snap.cumulativeDistanceMeters in 15.0..18.5)
+        assertNotNull(snap.smoothedPaceSecPerKm)
+    }
 }

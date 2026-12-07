@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
@@ -22,20 +21,15 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import dev.paceguard.app.wear.ui.theme.WearGuardColors
 import dev.paceguard.app.wear.ui.theme.WearGuardType
-import dev.paceguard.shared.engine.WorkoutFlattener
-import dev.paceguard.shared.model.RunMode
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 @Composable
 fun HomeScreen(
     viewModel: WearViewModel,
     onOpenReadiness: () -> Unit,
+    onOpenSettings: () -> Unit,
     onSelectActivity: (PreviewTarget) -> Unit
 ) {
-    val workouts by viewModel.workouts.collectAsStateWithLifecycle()
-    val mode by viewModel.selectedMode.collectAsStateWithLifecycle()
+    val homeWorkouts by viewModel.homeWorkouts.collectAsStateWithLifecycle()
     val pendingUploads by viewModel.pendingUploadsCount.collectAsStateWithLifecycle()
     val gpsStatus by viewModel.gpsStatus.collectAsStateWithLifecycle()
 
@@ -47,18 +41,9 @@ fun HomeScreen(
     val listState = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
 
-    val todayIso = remember { LocalDate.now().toString() }
-    val tomorrowIso = remember { LocalDate.now().plusDays(1).toString() }
-    val todaysWorkouts = remember(workouts, todayIso) {
-        workouts.filter { it.scheduledDateIso == todayIso }
-    }
-    val upcomingWorkouts = remember(workouts, todayIso) {
-        workouts.filter { it.scheduledDateIso != null && it.scheduledDateIso!! > todayIso }
-            .sortedBy { it.scheduledDateIso }
-    }
-    val libraryWorkouts = remember(workouts, todayIso) {
-        workouts.filter { it.scheduledDateIso == null || it.scheduledDateIso!! < todayIso }
-    }
+    val todaysWorkouts = homeWorkouts.todays
+    val upcomingWorkouts = homeWorkouts.upcoming
+    val libraryWorkouts = homeWorkouts.library
 
     ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(
@@ -117,32 +102,6 @@ fun HomeScreen(
             }
 
             item {
-                FilledTonalButton(
-                    onClick = { viewModel.toggleRunMode() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = WearGuardColors.ElevatedSurface,
-                        contentColor = if (mode == RunMode.SIDECAR) WearGuardColors.Zone2 else WearGuardColors.SignalLime
-                    ),
-                    label = {
-                        Text(
-                            text = "MODE: ${mode.name}",
-                            style = WearGuardType.CockpitSmall
-                        )
-                    },
-                    secondaryLabel = {
-                        Text(
-                            text = if (mode == RunMode.SIDECAR) "COEXISTS WITH OHEALTH" else "WRITES HEALTH CONNECT",
-                            style = WearGuardType.MetricHeader
-                        )
-                    }
-                )
-            }
-
-            item {
                 Button(
                     onClick = { onSelectActivity(PreviewTarget.FreeRun) },
                     modifier = Modifier
@@ -176,10 +135,9 @@ fun HomeScreen(
                         )
                     }
                 }
-                items(todaysWorkouts, key = { "today_${it.id}" }) { plan ->
-                    val steps = WorkoutFlattener.flatten(plan).size
+                items(todaysWorkouts, key = { "today_${it.id}" }) { row ->
                     FilledTonalButton(
-                        onClick = { onSelectActivity(PreviewTarget.Workout(plan.id)) },
+                        onClick = { onSelectActivity(PreviewTarget.Workout(row.id)) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .transformedHeight(this, spec),
@@ -190,13 +148,13 @@ fun HomeScreen(
                         ),
                         label = {
                             Text(
-                                text = plan.name.uppercase(),
+                                text = row.upperName,
                                 maxLines = 1
                             )
                         },
                         secondaryLabel = {
                             Text(
-                                text = "TODAY • $steps STEPS",
+                                text = "TODAY • ${row.stepCount} STEPS",
                                 style = WearGuardType.MetricHeader.copy(color = WearGuardColors.SignalLime)
                             )
                         }
@@ -218,11 +176,9 @@ fun HomeScreen(
                         )
                     }
                 }
-                items(upcomingWorkouts, key = { "up_${it.id}" }) { plan ->
-                    val steps = WorkoutFlattener.flatten(plan).size
-                    val dateLabel = formatWearScheduleDate(plan.scheduledDateIso, tomorrowIso)
+                items(upcomingWorkouts, key = { "up_${it.id}" }) { row ->
                     FilledTonalButton(
-                        onClick = { onSelectActivity(PreviewTarget.Workout(plan.id)) },
+                        onClick = { onSelectActivity(PreviewTarget.Workout(row.id)) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .transformedHeight(this, spec),
@@ -233,13 +189,13 @@ fun HomeScreen(
                         ),
                         label = {
                             Text(
-                                text = plan.name.uppercase(),
+                                text = row.upperName,
                                 maxLines = 1
                             )
                         },
                         secondaryLabel = {
                             Text(
-                                text = "$dateLabel • $steps STEPS",
+                                text = "${row.scheduleLabel} • ${row.stepCount} STEPS",
                                 style = WearGuardType.MetricHeader
                             )
                         }
@@ -261,10 +217,9 @@ fun HomeScreen(
                 }
             }
 
-            items(libraryWorkouts, key = { "lib_${it.id}" }) { plan ->
-                val steps = WorkoutFlattener.flatten(plan).size
+            items(libraryWorkouts, key = { "lib_${it.id}" }) { row ->
                 FilledTonalButton(
-                    onClick = { onSelectActivity(PreviewTarget.Workout(plan.id)) },
+                    onClick = { onSelectActivity(PreviewTarget.Workout(row.id)) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .transformedHeight(this, spec),
@@ -275,60 +230,37 @@ fun HomeScreen(
                     ),
                     label = {
                         Text(
-                            text = plan.name.uppercase(),
+                            text = row.upperName,
                             maxLines = 1
                         )
                     },
                     secondaryLabel = {
                         Text(
-                            text = "$steps STEPS",
+                            text = "${row.stepCount} STEPS",
                             style = WearGuardType.MetricHeader
                         )
                     }
                 )
             }
 
-            if (pendingUploads > 0) {
-                item {
-                    OutlinedButton(
-                        onClick = { viewModel.retryUploads() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .transformedHeight(this, spec),
-                        transformation = SurfaceTransformation(spec),
-                        label = {
-                            Text(
-                                text = "SYNC $pendingUploads PENDING RUNS",
-                                style = WearGuardType.MetricHeader.copy(color = WearGuardColors.Zone3)
-                            )
-                        }
-                    )
-                }
-            }
-
             item {
                 OutlinedButton(
-                    onClick = onOpenReadiness,
+                    onClick = onOpenSettings,
                     modifier = Modifier
                         .fillMaxWidth()
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     label = {
                         Text(
-                            text = "WATCH READINESS",
-                            style = WearGuardType.MetricHeader
+                            text = if (pendingUploads > 0) "SETTINGS ($pendingUploads PENDING)" else "SETTINGS",
+                            style = WearGuardType.MetricHeader.copy(
+                                color = if (pendingUploads > 0) WearGuardColors.Zone3 else WearGuardColors.TextPrimary
+                            ),
+                            maxLines = 1
                         )
                     }
                 )
             }
         }
     }
-}
-
-private fun formatWearScheduleDate(iso: String?, tomorrowIso: String): String {
-    if (iso == null) return ""
-    if (iso == tomorrowIso) return "TOMORROW"
-    return runCatching {
-        LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("MMM dd", Locale.getDefault())).uppercase()
-    }.getOrElse { iso }
 }

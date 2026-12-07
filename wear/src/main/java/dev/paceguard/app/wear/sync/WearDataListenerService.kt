@@ -115,8 +115,7 @@ class WearDataListenerService : WearableListenerService() {
                 updatedAtEpochMs = w.updatedAtEpochMs
             )
         }
-        syncedWorkoutDao.clearAll()
-        syncedWorkoutDao.insertAll(entities)
+        syncedWorkoutDao.replaceAll(entities)
 
         // Ensure a config row exists so lastSyncedEpochMs reflects sync time
         val existing = wearConfigDao.get()

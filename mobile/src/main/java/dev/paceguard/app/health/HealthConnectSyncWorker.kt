@@ -30,12 +30,17 @@ class HealthConnectSyncWorker @AssistedInject constructor(
         }
         val granted = healthConnectManager.getGrantedPermissions()
         val canReadExercise = HealthPermission.getReadPermission(ExerciseSessionRecord::class) in granted
-        if (!canReadExercise) {
+        val canReadStats = HealthConnectManager.STATS_READ_PERMISSIONS.any { it in granted }
+        if (!canReadExercise && !canReadStats) {
             return Result.success()
         }
 
         return try {
-            healthConnectManager.syncIncremental()
+            if (canReadExercise) {
+                healthConnectManager.syncIncremental()
+            } else {
+                healthConnectManager.syncDailyHealthStats()
+            }
             PaceGuardWidgetUpdater.updateAllWidgets(applicationContext)
             Result.success()
         } catch (_: SecurityException) {

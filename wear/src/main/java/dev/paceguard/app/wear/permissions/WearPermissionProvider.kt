@@ -41,6 +41,12 @@ object WearPermissionProvider {
     fun hasFineLocation(context: Context): Boolean =
         hasPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
 
+    fun hasCoarseLocation(context: Context): Boolean =
+        hasPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+
+    fun hasAnyLocation(context: Context): Boolean =
+        hasFineLocation(context) || hasCoarseLocation(context)
+
     fun hasBackgroundLocation(context: Context): Boolean =
         hasPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
 

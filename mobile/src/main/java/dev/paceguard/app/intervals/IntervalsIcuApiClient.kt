@@ -2,6 +2,8 @@ package dev.paceguard.app.intervals
 
 import dev.paceguard.shared.intervals.IntervalsAthleteDto
 import dev.paceguard.shared.intervals.IntervalsEventDto
+import dev.paceguard.shared.intervals.IntervalsFolderDto
+import dev.paceguard.shared.intervals.IntervalsLibraryWorkoutDto
 import dev.paceguard.shared.intervals.IntervalsWellnessDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,6 +25,8 @@ interface IntervalsIcuApiClient {
         oldestIso: String,
         newestIso: String
     ): List<IntervalsEventDto>
+    suspend fun getLibraryWorkouts(athleteId: String, apiKey: String): List<IntervalsLibraryWorkoutDto>
+    suspend fun getLibraryFolders(athleteId: String, apiKey: String): List<IntervalsFolderDto>
 }
 
 @Singleton
@@ -61,6 +65,26 @@ class HttpIntervalsIcuApiClient @Inject constructor(
         val url = "$BASE_URL/athlete/$id/events?oldest=$oldestEnc&newest=$newestEnc&category=WORKOUT&resolve=true"
         val body = requestGet(url, apiKey)
         return json.decodeFromString(body)
+    }
+
+    override suspend fun getLibraryWorkouts(
+        athleteId: String,
+        apiKey: String
+    ): List<IntervalsLibraryWorkoutDto> {
+        val id = normalizeAthleteId(athleteId)
+        val body = requestGet("$BASE_URL/athlete/$id/workouts", apiKey)
+        return json.decodeFromString(body)
+    }
+
+    override suspend fun getLibraryFolders(
+        athleteId: String,
+        apiKey: String
+    ): List<IntervalsFolderDto> {
+        val id = normalizeAthleteId(athleteId)
+        return runCatching {
+            val body = requestGet("$BASE_URL/athlete/$id/folders", apiKey)
+            json.decodeFromString<List<IntervalsFolderDto>>(body)
+        }.getOrDefault(emptyList())
     }
 
     private suspend fun requestGet(urlString: String, apiKey: String): String =

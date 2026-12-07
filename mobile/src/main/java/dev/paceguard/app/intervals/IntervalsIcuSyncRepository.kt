@@ -83,7 +83,7 @@ class IntervalsIcuSyncRepository @Inject constructor(
             val newestIso = "${today.plusDays(config.syncDaysAhead.coerceIn(1, 30).toLong())}T23:59:59"
             val events = apiClient.getPlannedWorkouts(athleteId, apiKey, oldestIso, newestIso)
 
-            val mappedPlans = events.mapNotNull { event ->
+            val scheduledPlans = events.mapNotNull { event ->
                 IntervalsIcuMapper.mapEventToWorkoutPlan(
                     event = event,
                     profile = activeProfile,
@@ -91,6 +91,38 @@ class IntervalsIcuSyncRepository @Inject constructor(
                     nowEpochMs = nowMs
                 )
             }
+
+            val libraryPlans = if (config.syncLibraryWorkouts) {
+                val rootLibrary = runCatching { apiClient.getLibraryWorkouts(athleteId, apiKey) }.getOrDefault(emptyList())
+                val folders = apiClient.getLibraryFolders(athleteId, apiKey)
+                val folderNames = folders.mapNotNull { folder ->
+                    folder.name?.trim()?.takeIf { it.isNotEmpty() }?.let { folder.id to it }
+                }.toMap()
+                val folderChildren = folders.flatMap { folder ->
+                    folder.children.orEmpty().map { child ->
+                        child.copy(folder_id = child.folder_id ?: folder.id)
+                    }
+                }
+                val combinedById = (rootLibrary + folderChildren)
+                    .groupBy { it.id }
+                    .values
+                    .map { group ->
+                        group.firstOrNull { !it.workout_doc?.steps.isNullOrEmpty() } ?: group.first()
+                    }
+                combinedById.mapNotNull { libWorkout ->
+                    IntervalsIcuMapper.mapLibraryWorkoutToWorkoutPlan(
+                        workout = libWorkout,
+                        profile = activeProfile,
+                        zones = activeZones,
+                        folderName = libWorkout.folder_id?.let { folderNames[it] },
+                        nowEpochMs = nowMs
+                    )
+                }
+            } else {
+                emptyList()
+            }
+
+            val mappedPlans = (scheduledPlans + libraryPlans).distinctBy { it.id }
 
             val existingExternal = workoutDao.getByExternalSource(SOURCE_INTERVALS_ICU)
             val staleIds = IntervalsReconciliation.staleWorkoutIds(
@@ -130,7 +162,11 @@ class IntervalsIcuSyncRepository @Inject constructor(
             }
 
             val summary = buildString {
-                append("${mappedPlans.size} RUN WORKOUT${if (mappedPlans.size == 1) "" else "S"}")
+                if (config.syncLibraryWorkouts) {
+                    append("${scheduledPlans.size} SCHEDULED • ${libraryPlans.size} LIBRARY")
+                } else {
+                    append("${scheduledPlans.size} RUN WORKOUT${if (scheduledPlans.size == 1) "" else "S"}")
+                }
                 if (profileUpdated) append(" • ZONES SYNCED")
                 if (pushedToWatch) append(" • WATCH UPDATED")
             }

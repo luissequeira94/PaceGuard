@@ -29,7 +29,6 @@ data class ActiveRunUiState(
     val totalDistanceMeters: Double = 0.0,
     val totalElapsedSec: Long = 0L,
     val isPaused: Boolean = false,
-    val isAutoPaused: Boolean = false,
     val isVoiceMuted: Boolean = false,
     val targetPaceWindow: PaceWindow? = null,
     val targetHrCeilingBpm: Int? = null,

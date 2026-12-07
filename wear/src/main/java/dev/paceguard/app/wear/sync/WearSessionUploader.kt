@@ -9,7 +9,9 @@ import dev.paceguard.app.wear.data.PendingUploadDao
 import dev.paceguard.app.wear.data.PendingUploadEntity
 import dev.paceguard.shared.model.SessionUploadEnvelope
 import dev.paceguard.shared.sync.DataLayerPaths
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
@@ -26,22 +28,26 @@ class WearSessionUploader @Inject constructor(
     private val dataClient by lazy { Wearable.getDataClient(context) }
 
     suspend fun enqueueAndUpload(sessionId: String, envelope: SessionUploadEnvelope) {
-        val rawJson = json.encodeToString(envelope)
-        val entity = PendingUploadEntity(
-            sessionId = sessionId,
-            runMode = envelope.mode.name,
-            envelopeJson = rawJson,
-            createdAtEpochMs = System.currentTimeMillis(),
-            isUploaded = false
-        )
-        pendingUploadDao.upsert(entity)
-        uploadEntity(entity)
+        withContext(Dispatchers.IO) {
+            val rawJson = json.encodeToString(envelope)
+            val entity = PendingUploadEntity(
+                sessionId = sessionId,
+                runMode = envelope.mode.name,
+                envelopeJson = rawJson,
+                createdAtEpochMs = System.currentTimeMillis(),
+                isUploaded = false
+            )
+            pendingUploadDao.upsert(entity)
+            uploadEntity(entity)
+        }
     }
 
     suspend fun retryPendingUploads() {
-        val pending = pendingUploadDao.getPending()
-        for (item in pending) {
-            uploadEntity(item)
+        withContext(Dispatchers.IO) {
+            val pending = pendingUploadDao.getPending()
+            for (item in pending) {
+                uploadEntity(item)
+            }
         }
     }
 

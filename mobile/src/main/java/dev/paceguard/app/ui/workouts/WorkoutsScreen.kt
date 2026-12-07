@@ -43,7 +43,8 @@ import java.util.Locale
 @Composable
 fun WorkoutsScreen(
     viewModel: WorkoutsViewModel,
-    onEditWorkout: (String) -> Unit
+    onEditWorkout: (String) -> Unit,
+    onRunOnPhone: (String?) -> Unit = {}
 ) {
     val workouts by viewModel.workouts.collectAsStateWithLifecycle()
     val watchStatus by viewModel.watchStatus.collectAsStateWithLifecycle()
@@ -111,6 +112,14 @@ fun WorkoutsScreen(
                         contentColor = PaceGuardColors.Zone2
                     )
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                TacticalOutlinedButton(
+                    text = "FREE RUN ON PHONE",
+                    onClick = { onRunOnPhone(null) },
+                    modifier = Modifier.fillMaxWidth(),
+                    borderColor = PaceGuardColors.SignalLime,
+                    contentColor = PaceGuardColors.SignalLime
+                )
                 if (pushMessage != null) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -135,7 +144,8 @@ fun WorkoutsScreen(
                     scheduleBadge = formatScheduleBadge(plan.scheduledDateIso, todayIso, tomorrowIso),
                     highlightToday = isToday,
                     onEdit = { onEditWorkout(plan.id) },
-                    onDelete = { viewModel.deleteWorkout(plan.id) }
+                    onDelete = { viewModel.deleteWorkout(plan.id) },
+                    onRunOnPhone = { onRunOnPhone(plan.id) }
                 )
             }
         }
@@ -152,7 +162,8 @@ fun WorkoutsScreen(
                 scheduleBadge = null,
                 highlightToday = false,
                 onEdit = { onEditWorkout(plan.id) },
-                onDelete = { viewModel.deleteWorkout(plan.id) }
+                onDelete = { viewModel.deleteWorkout(plan.id) },
+                onRunOnPhone = { onRunOnPhone(plan.id) }
             )
         }
     }
@@ -166,7 +177,8 @@ private fun WorkoutPlanCard(
     scheduleBadge: String?,
     highlightToday: Boolean,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onRunOnPhone: () -> Unit
 ) {
     val flattened = WorkoutFlattener.flatten(plan)
     val totalTimedSec = flattened.sumOf {
@@ -253,6 +265,12 @@ private fun WorkoutPlanCard(
                 text = summary,
                 style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary),
                 modifier = Modifier.weight(1f, fill = true)
+            )
+            TacticalOutlinedButton(
+                text = "RUN",
+                onClick = onRunOnPhone,
+                borderColor = PaceGuardColors.SignalLime,
+                contentColor = PaceGuardColors.SignalLime
             )
             TacticalOutlinedButton(text = "EDIT", onClick = onEdit)
             TacticalOutlinedButton(

@@ -47,6 +47,27 @@ data class IntervalsEventDto(
 )
 
 @Serializable
+data class IntervalsLibraryWorkoutDto(
+    val id: Long,
+    val folder_id: Long? = null,
+    val type: String? = null,
+    val name: String? = null,
+    val description: String? = null,
+    val moving_time: Double? = null,
+    val distance: Double? = null,
+    val day: Int? = null,
+    val workout_doc: IntervalsWorkoutDocDto? = null
+)
+
+@Serializable
+data class IntervalsFolderDto(
+    val id: Long,
+    val type: String? = null,
+    val name: String? = null,
+    val children: List<IntervalsLibraryWorkoutDto>? = null
+)
+
+@Serializable
 data class IntervalsWorkoutDocDto(
     val description: String? = null,
     val duration: Double? = null,

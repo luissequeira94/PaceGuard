@@ -118,7 +118,70 @@ object IntervalsIcuMapper {
             ?.take(10)
             ?.takeIf { DATE_REGEX.matches(it) }
 
-        val doc = event.workout_doc
+        return mapWorkoutCore(
+            planId = "icu_${event.id}",
+            externalId = event.id.toString(),
+            idPrefixBase = "icu_${event.id}",
+            name = event.name,
+            description = event.description,
+            movingTimeSec = event.moving_time,
+            distanceMeters = event.distance,
+            doc = event.workout_doc,
+            scheduledDateIso = scheduledDate,
+            profile = profile,
+            zones = zones,
+            nowEpochMs = nowEpochMs
+        )
+    }
+
+    fun mapLibraryWorkoutToWorkoutPlan(
+        workout: IntervalsLibraryWorkoutDto,
+        profile: AthleteProfile,
+        zones: HeartRateZones,
+        folderName: String? = null,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): WorkoutPlan? {
+        if (!isRunningSportType(workout.type)) {
+            return null
+        }
+        val cleanFolder = folderName?.trim()?.takeIf { it.isNotEmpty() }
+        val rawDesc = workout.description?.trim().orEmpty()
+        val combinedDesc = when {
+            cleanFolder != null && rawDesc.isNotEmpty() -> "[$cleanFolder] $rawDesc"
+            cleanFolder != null -> "[$cleanFolder]"
+            else -> rawDesc
+        }
+
+        return mapWorkoutCore(
+            planId = "icu_lib_${workout.id}",
+            externalId = "lib_${workout.id}",
+            idPrefixBase = "icu_lib_${workout.id}",
+            name = workout.name,
+            description = combinedDesc,
+            movingTimeSec = workout.moving_time,
+            distanceMeters = workout.distance,
+            doc = workout.workout_doc,
+            scheduledDateIso = null,
+            profile = profile,
+            zones = zones,
+            nowEpochMs = nowEpochMs
+        )
+    }
+
+    private fun mapWorkoutCore(
+        planId: String,
+        externalId: String,
+        idPrefixBase: String,
+        name: String?,
+        description: String?,
+        movingTimeSec: Double?,
+        distanceMeters: Double?,
+        doc: IntervalsWorkoutDocDto?,
+        scheduledDateIso: String?,
+        profile: AthleteProfile,
+        zones: HeartRateZones,
+        nowEpochMs: Long
+    ): WorkoutPlan {
         val effectiveLthr = doc?.lthr?.roundToInt()?.takeIf { it > 80 } ?: profile.lthrBpm
         val effectiveMaxHr = doc?.max_hr?.roundToInt()?.takeIf { it > 100 } ?: profile.maxHr
         val effectiveThresholdPaceMps = doc?.threshold_pace?.takeIf { it in 0.5..10.0 }
@@ -133,7 +196,7 @@ object IntervalsIcuMapper {
                 val flattenedChildren = mutableListOf<IntervalBlock>()
                 collectBlocksFlattened(
                     steps = childSteps,
-                    idPrefix = "icu_${event.id}_r${idx}",
+                    idPrefix = "${idPrefixBase}_r$idx",
                     effectiveLthr = effectiveLthr,
                     effectiveMaxHr = effectiveMaxHr,
                     effectiveThresholdPaceMps = effectiveThresholdPaceMps,
@@ -142,7 +205,7 @@ object IntervalsIcuMapper {
                 )
                 if (flattenedChildren.isNotEmpty()) {
                     elements += RepeatGroup(
-                        id = "icu_${event.id}_rg_$idx",
+                        id = "${idPrefixBase}_rg_$idx",
                         repetitions = reps,
                         blocks = flattenedChildren
                     )
@@ -150,7 +213,7 @@ object IntervalsIcuMapper {
             } else {
                 mapSingleStep(
                     step = step,
-                    id = "icu_${event.id}_b_$idx",
+                    id = "${idPrefixBase}_b_$idx",
                     effectiveLthr = effectiveLthr,
                     effectiveMaxHr = effectiveMaxHr,
                     effectiveThresholdPaceMps = effectiveThresholdPaceMps,
@@ -161,28 +224,28 @@ object IntervalsIcuMapper {
 
         if (elements.isEmpty()) {
             val fallbackTrigger = when {
-                (event.moving_time ?: 0.0) > 0.0 -> BlockTrigger.DurationTrigger(event.moving_time!!.roundToInt())
-                (event.distance ?: 0.0) > 0.0 -> BlockTrigger.DistanceTrigger(event.distance!!)
+                (movingTimeSec ?: 0.0) > 0.0 -> BlockTrigger.DurationTrigger(movingTimeSec!!.roundToInt())
+                (distanceMeters ?: 0.0) > 0.0 -> BlockTrigger.DistanceTrigger(distanceMeters!!)
                 else -> BlockTrigger.OpenTrigger
             }
             elements += IntervalBlock(
-                id = "icu_${event.id}_fallback",
+                id = "${idPrefixBase}_fallback",
                 type = BlockType.RUN,
-                label = event.name?.trim()?.take(40)?.ifBlank { null } ?: "RUN",
+                label = name?.trim()?.take(40)?.ifBlank { null } ?: "RUN",
                 trigger = fallbackTrigger
             )
         }
 
         return WorkoutPlan(
-            id = "icu_${event.id}",
-            name = event.name?.trim()?.ifBlank { null } ?: "Intervals.icu Run",
-            description = event.description?.trim().orEmpty(),
+            id = planId,
+            name = name?.trim()?.ifBlank { null } ?: "Intervals.icu Run",
+            description = description?.trim().orEmpty(),
             elements = elements,
             createdAtEpochMs = nowEpochMs,
             updatedAtEpochMs = nowEpochMs,
-            scheduledDateIso = scheduledDate,
+            scheduledDateIso = scheduledDateIso,
             externalSource = SOURCE_INTERVALS_ICU,
-            externalId = event.id.toString()
+            externalId = externalId
         )
     }
 

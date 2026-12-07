@@ -7,12 +7,14 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.changes.DeletionChange
 import androidx.health.connect.client.changes.UpsertionChange
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ExerciseLap
 import androidx.health.connect.client.records.ExerciseRoute
 import androidx.health.connect.client.records.ExerciseSegment
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
@@ -47,7 +49,10 @@ import dev.paceguard.shared.model.StandaloneSessionBundle
 import dev.paceguard.shared.sync.DeterministicIdGenerator
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import javax.inject.Inject
@@ -87,9 +92,22 @@ class HealthConnectManager @Inject constructor(
             HealthPermission.getReadPermission(DistanceRecord::class),
             HealthPermission.getReadPermission(StepsCadenceRecord::class),
             HealthPermission.getReadPermission(StepsRecord::class),
+            HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class),
             HealthPermission.getReadPermission(WeightRecord::class),
             HealthPermission.getReadPermission(RestingHeartRateRecord::class),
+            HealthPermission.getReadPermission(HeartRateVariabilityRmssdRecord::class),
             HealthPermission.getReadPermission(SleepSessionRecord::class)
+        )
+
+        val STATS_READ_PERMISSIONS: Set<String> = setOf(
+            HealthPermission.getReadPermission(StepsRecord::class),
+            HealthPermission.getReadPermission(DistanceRecord::class),
+            HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class),
+            HealthPermission.getReadPermission(HeartRateRecord::class),
+            HealthPermission.getReadPermission(SleepSessionRecord::class),
+            HealthPermission.getReadPermission(RestingHeartRateRecord::class),
+            HealthPermission.getReadPermission(HeartRateVariabilityRmssdRecord::class),
+            HealthPermission.getReadPermission(WeightRecord::class)
         )
 
         val HISTORY_PERMISSION: String = HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
@@ -150,8 +168,9 @@ class HealthConnectManager @Inject constructor(
             return HcSyncSummary(0, 0, "READ PERMISSION REQUIRED")
         }
 
-        // 1. Sync latest Weight & Resting HR into AthleteProfile if permitted
+        // 1. Sync latest Weight & Resting HR into AthleteProfile and daily widget stats snapshot
         syncBiometricBaselines(client, granted)
+        runCatching { syncDailyHealthStats() }
 
         // 2. Check one-time repair / forced full re-sync
         val needsRepair = forceFullResync ||
@@ -360,6 +379,243 @@ class HealthConnectManager @Inject constructor(
             prefsRepo.saveProfile(profile)
         }
     }
+
+    suspend fun syncDailyHealthStats(): HealthConnectStatsSnapshot? {
+        val client = clientOrNull() ?: return null
+        val granted = getGrantedPermissions()
+        val hasAnyStatsPerm = STATS_READ_PERMISSIONS.any { it in granted }
+        val nowMs = System.currentTimeMillis()
+        if (!hasAnyStatsPerm) {
+            val empty = HealthConnectStatsSnapshot(syncedAtEpochMs = nowMs, hasAnyHealthPermission = false)
+            prefsRepo.saveHcStatsSnapshot(empty)
+            return empty
+        }
+
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val todayStart = today.atStartOfDay(zone).toInstant()
+        val sevenDaysStart = today.minusDays(7).atStartOfDay(zone).toInstant()
+        val now = Instant.now()
+        val todayRange = TimeRangeFilter.between(todayStart, now)
+
+        var attemptedReads = 0
+        var securityDeniedReads = 0
+        suspend fun <T> guardRead(block: suspend () -> T): T? {
+            attemptedReads++
+            return try {
+                block()
+            } catch (_: SecurityException) {
+                securityDeniedReads++
+                null
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        var todaySteps: Long? = null
+        var sevenDayAvgSteps: Long? = null
+        if (HealthPermission.getReadPermission(StepsRecord::class) in granted) {
+            todaySteps = guardRead {
+                client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), todayRange))[StepsRecord.COUNT_TOTAL]
+            }
+            val weekSteps = guardRead {
+                client.aggregate(
+                    AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(sevenDaysStart, todayStart))
+                )[StepsRecord.COUNT_TOTAL]
+            }
+            if (weekSteps != null && weekSteps > 0L) {
+                sevenDayAvgSteps = weekSteps / 7L
+            }
+        }
+
+        var todayDistanceMeters: Double? = null
+        if (HealthPermission.getReadPermission(DistanceRecord::class) in granted) {
+            todayDistanceMeters = guardRead {
+                client.aggregate(AggregateRequest(setOf(DistanceRecord.DISTANCE_TOTAL), todayRange))[DistanceRecord.DISTANCE_TOTAL]?.inMeters
+            }
+        }
+
+        var todayActiveKcal: Double? = null
+        if (HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class) in granted) {
+            todayActiveKcal = guardRead {
+                client.aggregate(
+                    AggregateRequest(setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL), todayRange)
+                )[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
+            }
+        }
+
+        var todayMinHrBpm: Int? = null
+        var todayMaxHrBpm: Int? = null
+        if (HealthPermission.getReadPermission(HeartRateRecord::class) in granted) {
+            val hrAgg = guardRead {
+                client.aggregate(AggregateRequest(setOf(HeartRateRecord.BPM_MIN, HeartRateRecord.BPM_MAX), todayRange))
+            }
+            todayMinHrBpm = hrAgg?.get(HeartRateRecord.BPM_MIN)?.toInt()?.takeIf { it in 25..240 }
+            todayMaxHrBpm = hrAgg?.get(HeartRateRecord.BPM_MAX)?.toInt()?.takeIf { it in 25..240 }
+        }
+
+        var lastSleepDurationMinutes: Long? = null
+        var lastSleepStartEpochMs: Long? = null
+        var lastSleepEndEpochMs: Long? = null
+        var lastSleepDeepMinutes: Long? = null
+        var lastSleepRemMinutes: Long? = null
+        var lastSleepLightMinutes: Long? = null
+        var sevenDayAvgSleepMinutes: Long? = null
+        if (HealthPermission.getReadPermission(SleepSessionRecord::class) in granted) {
+            val sleepRecords = guardRead {
+                readAllRecords(client, SleepSessionRecord::class, TimeRangeFilter.between(now.minus(8, ChronoUnit.DAYS), now))
+            }.orEmpty()
+            val sleepSummary = summarizeSleepRecords(sleepRecords, now, zone)
+            lastSleepDurationMinutes = sleepSummary.lastDurationMinutes
+            lastSleepStartEpochMs = sleepSummary.lastStartMs
+            lastSleepEndEpochMs = sleepSummary.lastEndMs
+            lastSleepDeepMinutes = sleepSummary.lastDeepMinutes
+            lastSleepRemMinutes = sleepSummary.lastRemMinutes
+            lastSleepLightMinutes = sleepSummary.lastLightMinutes
+            sevenDayAvgSleepMinutes = sleepSummary.sevenDayAvgMinutes
+        }
+
+        var latestRhrBpm: Int? = null
+        var sevenDayAvgRhrBpm: Int? = null
+        if (HealthPermission.getReadPermission(RestingHeartRateRecord::class) in granted) {
+            val rhrs = guardRead {
+                readAllRecords(client, RestingHeartRateRecord::class, TimeRangeFilter.between(now.minus(30, ChronoUnit.DAYS), now))
+            }.orEmpty()
+            latestRhrBpm = rhrs.maxByOrNull { it.time }?.beatsPerMinute?.toInt()?.takeIf { it in 25..120 }
+            val recentCutoff = now.minus(7, ChronoUnit.DAYS)
+            val weekRhrs = rhrs.filter { it.time >= recentCutoff }.mapNotNull { it.beatsPerMinute.toInt().takeIf { b -> b in 25..120 } }
+            if (weekRhrs.isNotEmpty()) {
+                sevenDayAvgRhrBpm = weekRhrs.average().roundToInt()
+            }
+        }
+
+        var latestHrvRmssdMs: Double? = null
+        var sevenDayAvgHrvRmssdMs: Double? = null
+        if (HealthPermission.getReadPermission(HeartRateVariabilityRmssdRecord::class) in granted) {
+            val hrvs = guardRead {
+                readAllRecords(client, HeartRateVariabilityRmssdRecord::class, TimeRangeFilter.between(now.minus(14, ChronoUnit.DAYS), now))
+            }.orEmpty()
+            latestHrvRmssdMs = hrvs.maxByOrNull { it.time }?.heartRateVariabilityMillis?.takeIf { it in 1.0..300.0 }
+            val recentCutoff = now.minus(7, ChronoUnit.DAYS)
+            val weekHrvs = hrvs.filter { it.time >= recentCutoff }.map { it.heartRateVariabilityMillis }.filter { it in 1.0..300.0 }
+            if (weekHrvs.isNotEmpty()) {
+                sevenDayAvgHrvRmssdMs = weekHrvs.average()
+            }
+        }
+
+        var latestWeightKg: Double? = null
+        if (HealthPermission.getReadPermission(WeightRecord::class) in granted) {
+            val weights = guardRead {
+                readAllRecords(client, WeightRecord::class, TimeRangeFilter.between(now.minus(30, ChronoUnit.DAYS), now))
+            }.orEmpty()
+            latestWeightKg = weights.maxByOrNull { it.time }?.weight?.inKilograms?.takeIf { it in 30.0..250.0 }
+        }
+        if (latestWeightKg == null) {
+            val profile = prefsRepo.getProfile()
+            if (profile.weightSource == DataSourceTag.HEALTH_CONNECT) {
+                latestWeightKg = profile.weightKg
+            }
+        }
+
+        // Preserve cached snapshot if background Health Connect access was completely denied
+        if (attemptedReads > 0 && securityDeniedReads == attemptedReads) {
+            return prefsRepo.getHcStatsSnapshot()
+        }
+
+        val snapshot = HealthConnectStatsSnapshot(
+            syncedAtEpochMs = nowMs,
+            hasAnyHealthPermission = true,
+            todaySteps = todaySteps,
+            sevenDayAvgSteps = sevenDayAvgSteps,
+            todayDistanceMeters = todayDistanceMeters,
+            todayActiveKcal = todayActiveKcal,
+            todayMinHrBpm = todayMinHrBpm,
+            todayMaxHrBpm = todayMaxHrBpm,
+            lastSleepDurationMinutes = lastSleepDurationMinutes,
+            lastSleepStartEpochMs = lastSleepStartEpochMs,
+            lastSleepEndEpochMs = lastSleepEndEpochMs,
+            lastSleepDeepMinutes = lastSleepDeepMinutes,
+            lastSleepRemMinutes = lastSleepRemMinutes,
+            lastSleepLightMinutes = lastSleepLightMinutes,
+            sevenDayAvgSleepMinutes = sevenDayAvgSleepMinutes,
+            latestRhrBpm = latestRhrBpm,
+            sevenDayAvgRhrBpm = sevenDayAvgRhrBpm,
+            latestHrvRmssdMs = latestHrvRmssdMs,
+            sevenDayAvgHrvRmssdMs = sevenDayAvgHrvRmssdMs,
+            latestWeightKg = latestWeightKg
+        )
+        prefsRepo.saveHcStatsSnapshot(snapshot)
+        return snapshot
+    }
+
+    private data class SleepStatsSummary(
+        val lastDurationMinutes: Long? = null,
+        val lastStartMs: Long? = null,
+        val lastEndMs: Long? = null,
+        val lastDeepMinutes: Long? = null,
+        val lastRemMinutes: Long? = null,
+        val lastLightMinutes: Long? = null,
+        val sevenDayAvgMinutes: Long? = null
+    )
+
+    private fun summarizeSleepRecords(
+        records: List<SleepSessionRecord>,
+        now: Instant,
+        zone: ZoneId
+    ): SleepStatsSummary {
+        if (records.isEmpty()) return SleepStatsSummary()
+
+        val recentCutoff = now.minus(36, ChronoUnit.HOURS)
+        val primary = records
+            .filter { it.endTime >= recentCutoff }
+            .maxByOrNull { netSleepMinutes(it) }
+
+        val sevenDayCutoff = now.minus(7, ChronoUnit.DAYS)
+        val nightlyTotals = records
+            .filter { it.endTime >= sevenDayCutoff }
+            .groupBy { it.endTime.atZone(zone).toLocalDate() }
+            .mapValues { (_, list) -> list.sumOf { netSleepMinutes(it) } }
+            .values
+            .filter { it > 0L }
+        val sevenDayAvg = if (nightlyTotals.isNotEmpty()) nightlyTotals.average().roundToInt().toLong() else null
+
+        if (primary == null) {
+            return SleepStatsSummary(sevenDayAvgMinutes = sevenDayAvg)
+        }
+
+        val stages = primary.stages
+        val deepMin = stages.filter { it.stage == SleepSessionRecord.STAGE_TYPE_DEEP }.sumOf { stageMinutes(it) }
+        val remMin = stages.filter { it.stage == SleepSessionRecord.STAGE_TYPE_REM }.sumOf { stageMinutes(it) }
+        val lightMin = stages.filter { it.stage == SleepSessionRecord.STAGE_TYPE_LIGHT }.sumOf { stageMinutes(it) }
+        val hasStageBreakdown = deepMin > 0L || remMin > 0L || lightMin > 0L
+
+        return SleepStatsSummary(
+            lastDurationMinutes = netSleepMinutes(primary).takeIf { it > 0L },
+            lastStartMs = primary.startTime.toEpochMilli(),
+            lastEndMs = primary.endTime.toEpochMilli(),
+            lastDeepMinutes = deepMin.takeIf { hasStageBreakdown },
+            lastRemMinutes = remMin.takeIf { hasStageBreakdown },
+            lastLightMinutes = lightMin.takeIf { hasStageBreakdown },
+            sevenDayAvgMinutes = sevenDayAvg
+        )
+    }
+
+    private fun netSleepMinutes(record: SleepSessionRecord): Long {
+        val stages = record.stages
+        if (stages.isNotEmpty()) {
+            val asleepMin = stages
+                .filter {
+                    it.stage != SleepSessionRecord.STAGE_TYPE_AWAKE &&
+                        it.stage != SleepSessionRecord.STAGE_TYPE_OUT_OF_BED
+                }
+                .sumOf { stageMinutes(it) }
+            if (asleepMin > 0L) return asleepMin
+        }
+        return Duration.between(record.startTime, record.endTime).toMinutes().coerceAtLeast(0L)
+    }
+
+    private fun stageMinutes(stage: SleepSessionRecord.Stage): Long =
+        Duration.between(stage.startTime, stage.endTime).toMinutes().coerceAtLeast(0L)
 
     private suspend fun ingestExerciseSession(
         client: HealthConnectClient,
@@ -669,7 +925,10 @@ class HealthConnectManager @Inject constructor(
         )
     }
 
-    suspend fun writeStandaloneSession(bundle: StandaloneSessionBundle): Result<String> = runCatching {
+    suspend fun writeStandaloneSession(
+        bundle: StandaloneSessionBundle,
+        deviceType: Int = Device.TYPE_WATCH
+    ): Result<String> = runCatching {
         val client = clientOrNull() ?: error("Health Connect unavailable")
         val granted = getGrantedPermissions()
         val canWriteExercise = HealthPermission.getWritePermission(ExerciseSessionRecord::class) in granted
@@ -680,7 +939,7 @@ class HealthConnectManager @Inject constructor(
         val start = Instant.ofEpochMilli(bundle.startEpochMs)
         val end = Instant.ofEpochMilli(bundle.endEpochMs.coerceAtLeast(bundle.startEpochMs + 1000L))
         val offset = ZoneOffset.systemDefault().rules.getOffset(start)
-        val watchDevice = Device(type = Device.TYPE_WATCH)
+        val recordingDevice = Device(type = deviceType)
 
         val segments = bundle.splits.map { split ->
             val segStart = Instant.ofEpochMilli(split.startEpochMs.coerceIn(bundle.startEpochMs, bundle.endEpochMs))
@@ -735,7 +994,7 @@ class HealthConnectManager @Inject constructor(
             exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING,
             title = bundle.workoutName,
             metadata = Metadata.activelyRecorded(
-                device = watchDevice,
+                device = recordingDevice,
                 clientRecordId = DeterministicIdGenerator.sessionRecordId(bundle.sessionId)
             ),
             segments = segments,
@@ -756,7 +1015,7 @@ class HealthConnectManager @Inject constructor(
                     )
                 },
                 metadata = Metadata.activelyRecorded(
-                    device = watchDevice,
+                    device = recordingDevice,
                     clientRecordId = DeterministicIdGenerator.hrRecordId(bundle.sessionId)
                 )
             )
@@ -775,7 +1034,7 @@ class HealthConnectManager @Inject constructor(
                     )
                 },
                 metadata = Metadata.activelyRecorded(
-                    device = watchDevice,
+                    device = recordingDevice,
                     clientRecordId = DeterministicIdGenerator.speedRecordId(bundle.sessionId)
                 )
             )
@@ -789,7 +1048,7 @@ class HealthConnectManager @Inject constructor(
                 endZoneOffset = offset,
                 distance = Length.meters(bundle.totalDistanceMeters),
                 metadata = Metadata.activelyRecorded(
-                    device = watchDevice,
+                    device = recordingDevice,
                     clientRecordId = DeterministicIdGenerator.distanceRecordId(bundle.sessionId)
                 )
             )
@@ -808,7 +1067,7 @@ class HealthConnectManager @Inject constructor(
                     )
                 },
                 metadata = Metadata.activelyRecorded(
-                    device = watchDevice,
+                    device = recordingDevice,
                     clientRecordId = DeterministicIdGenerator.cadenceRecordId(bundle.sessionId)
                 )
             )

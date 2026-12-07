@@ -49,8 +49,7 @@ data class AlertRules(
     val breachDurationSec: Int = 12,
     val cooldownSec: Int = 45,
     val voiceEnabled: Boolean = true,
-    val hapticsEnabled: Boolean = true,
-    val autoPauseEnabled: Boolean = false
+    val hapticsEnabled: Boolean = true
 )
 
 @Serializable
@@ -70,6 +69,7 @@ data class AthleteProfile(
     val injuryNotes: String = "",
     val primaryGoal: String = "Aerobic Base & Durability",
     val distanceUnit: DistanceUnit = DistanceUnit.KM,
+    val dailyStepGoal: Int = 10_000,
     val updatedAtEpochMs: Long = 0L
 )
 

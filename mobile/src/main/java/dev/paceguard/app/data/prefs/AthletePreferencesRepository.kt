@@ -10,6 +10,10 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.paceguard.app.health.HealthConnectStatsSnapshot
+import dev.paceguard.app.ui.theme.AppAppearanceConfig
+import dev.paceguard.app.ui.theme.AppColorScheme
+import dev.paceguard.app.ui.theme.AppThemeMode
 import dev.paceguard.shared.engine.HeartRateZoneCalculator
 import dev.paceguard.shared.model.AlertRules
 import dev.paceguard.shared.model.AthleteProfile
@@ -37,6 +41,7 @@ data class IntervalsIcuConfig(
     val syncDaysAhead: Int = 14,
     val syncIntervalHours: Int = 3,
     val syncProfileAndZones: Boolean = true,
+    val syncLibraryWorkouts: Boolean = true,
     val autoPushToWatch: Boolean = true,
     val lastSyncedEpochMs: Long = 0L,
     val lastSyncSummary: String? = null,
@@ -66,11 +71,15 @@ class AthletePreferencesRepository @Inject constructor(
         val INTERVALS_DAYS_AHEAD = intPreferencesKey("intervals_days_ahead")
         val INTERVALS_SYNC_INTERVAL_HOURS = intPreferencesKey("intervals_sync_interval_hours")
         val INTERVALS_SYNC_PROFILE = booleanPreferencesKey("intervals_sync_profile")
+        val INTERVALS_SYNC_LIBRARY = booleanPreferencesKey("intervals_sync_library")
         val INTERVALS_AUTO_PUSH_WATCH = booleanPreferencesKey("intervals_auto_push_watch")
         val INTERVALS_LAST_SYNC_MS = longPreferencesKey("intervals_last_sync_ms")
         val INTERVALS_LAST_SUMMARY = stringPreferencesKey("intervals_last_summary")
         val INTERVALS_LAST_ERROR = stringPreferencesKey("intervals_last_error")
         val LAST_HC_SYNC_MS = longPreferencesKey("last_hc_sync_ms")
+        val HC_STATS_SNAPSHOT_JSON = stringPreferencesKey("hc_stats_snapshot_json")
+        val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
+        val APP_COLOR_SCHEME = stringPreferencesKey("app_color_scheme")
     }
 
     val profileFlow: Flow<AthleteProfile> = context.paceGuardDataStore.data.map { prefs ->
@@ -103,6 +112,22 @@ class AthletePreferencesRepository @Inject constructor(
         prefs[Keys.LAST_HC_SYNC_MS] ?: 0L
     }
 
+    val hcStatsSnapshotFlow: Flow<HealthConnectStatsSnapshot?> = context.paceGuardDataStore.data.map { prefs ->
+        prefs[Keys.HC_STATS_SNAPSHOT_JSON]?.let { raw ->
+            runCatching { json.decodeFromString<HealthConnectStatsSnapshot>(raw) }.getOrNull()
+        }
+    }
+
+    val appearanceFlow: Flow<AppAppearanceConfig> = context.paceGuardDataStore.data.map { prefs ->
+        val mode = prefs[Keys.APP_THEME_MODE]?.let { raw ->
+            runCatching { AppThemeMode.valueOf(raw) }.getOrNull()
+        } ?: AppThemeMode.DARK
+        val scheme = prefs[Keys.APP_COLOR_SCHEME]?.let { raw ->
+            runCatching { AppColorScheme.valueOf(raw) }.getOrNull()
+        } ?: AppColorScheme.SIGNAL_LIME
+        AppAppearanceConfig(themeMode = mode, colorScheme = scheme)
+    }
+
     val byokConfigFlow: Flow<ByokConfig> = context.paceGuardDataStore.data.map { prefs ->
         ByokConfig(
             enabled = prefs[Keys.BYOK_ENABLED] ?: false,
@@ -119,6 +144,7 @@ class AthletePreferencesRepository @Inject constructor(
             syncDaysAhead = (prefs[Keys.INTERVALS_DAYS_AHEAD] ?: 14).coerceIn(1, 30),
             syncIntervalHours = (prefs[Keys.INTERVALS_SYNC_INTERVAL_HOURS] ?: 3).coerceIn(2, 12),
             syncProfileAndZones = prefs[Keys.INTERVALS_SYNC_PROFILE] ?: true,
+            syncLibraryWorkouts = prefs[Keys.INTERVALS_SYNC_LIBRARY] ?: true,
             autoPushToWatch = prefs[Keys.INTERVALS_AUTO_PUSH_WATCH] ?: true,
             lastSyncedEpochMs = prefs[Keys.INTERVALS_LAST_SYNC_MS] ?: 0L,
             lastSyncSummary = prefs[Keys.INTERVALS_LAST_SUMMARY],
@@ -131,6 +157,8 @@ class AthletePreferencesRepository @Inject constructor(
     suspend fun getZones(): HeartRateZones = zonesFlow.first()
 
     suspend fun getAlertRules(): AlertRules = alertRulesFlow.first()
+
+    suspend fun getAppearance(): AppAppearanceConfig = appearanceFlow.first()
 
     suspend fun saveProfile(profile: AthleteProfile) {
         val updated = profile.copy(updatedAtEpochMs = System.currentTimeMillis())
@@ -189,6 +217,29 @@ class AthletePreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun getHcStatsSnapshot(): HealthConnectStatsSnapshot? {
+        val raw = context.paceGuardDataStore.data.first()[Keys.HC_STATS_SNAPSHOT_JSON] ?: return null
+        return runCatching { json.decodeFromString<HealthConnectStatsSnapshot>(raw) }.getOrNull()
+    }
+
+    suspend fun saveHcStatsSnapshot(snapshot: HealthConnectStatsSnapshot) {
+        context.paceGuardDataStore.edit { prefs ->
+            prefs[Keys.HC_STATS_SNAPSHOT_JSON] = json.encodeToString(snapshot)
+        }
+    }
+
+    suspend fun saveThemeMode(mode: AppThemeMode) {
+        context.paceGuardDataStore.edit { prefs ->
+            prefs[Keys.APP_THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun saveColorScheme(scheme: AppColorScheme) {
+        context.paceGuardDataStore.edit { prefs ->
+            prefs[Keys.APP_COLOR_SCHEME] = scheme.name
+        }
+    }
+
     suspend fun hasSeededTemplates(): Boolean =
         context.paceGuardDataStore.data.first()[Keys.HAS_SEEDED_TEMPLATES] ?: false
 
@@ -230,6 +281,7 @@ class AthletePreferencesRepository @Inject constructor(
             prefs[Keys.INTERVALS_DAYS_AHEAD] = config.syncDaysAhead.coerceIn(1, 30)
             prefs[Keys.INTERVALS_SYNC_INTERVAL_HOURS] = config.syncIntervalHours.coerceIn(2, 12)
             prefs[Keys.INTERVALS_SYNC_PROFILE] = config.syncProfileAndZones
+            prefs[Keys.INTERVALS_SYNC_LIBRARY] = config.syncLibraryWorkouts
             prefs[Keys.INTERVALS_AUTO_PUSH_WATCH] = config.autoPushToWatch
         }
     }

@@ -6,4 +6,12 @@
     <string name="widget_last_run_desc">Displays distance, average pace, and heart rate from your latest run.</string>
     <string name="widget_weekly_summary_name">Weekly Run Summary</string>
     <string name="widget_weekly_summary_desc">Tracks your Monday–Sunday distance, active time, and average pace.</string>
+    <string name="widget_hc_recovery_name">Health Recovery &amp; Readiness</string>
+    <string name="widget_hc_recovery_desc">Displays last sleep, resting HR, and HRV or weight baselines from Health Connect.</string>
+    <string name="widget_hc_daily_activity_name">Daily Activity (Steps)</string>
+    <string name="widget_hc_daily_activity_desc">Tracks today\'s steps toward your PaceGuard goal plus distance and calories.</string>
+    <string name="widget_hc_sleep_name">Sleep &amp; Resting HR</string>
+    <string name="widget_hc_sleep_desc">Shows last night\'s sleep duration, stages, and resting HR baseline.</string>
+    <string name="widget_hc_hub_name">PaceGuard Health &amp; Training Hub</string>
+    <string name="widget_hc_hub_desc">All-in-one dashboard combining Health Connect steps, sleep, recovery, today\'s workout, and weekly runs.</string>
 </resources>

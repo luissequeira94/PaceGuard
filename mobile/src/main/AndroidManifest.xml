@@ -3,6 +3,13 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- Health Connect Read Permissions -->
     <uses-permission android:name="android.permission.health.READ_EXERCISE" />
@@ -14,6 +21,8 @@
     <uses-permission android:name="android.permission.health.READ_WEIGHT" />
     <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
     <uses-permission android:name="android.permission.health.READ_SLEEP" />
+    <uses-permission android:name="android.permission.health.READ_ACTIVE_CALORIES_BURNED" />
+    <uses-permission android:name="android.permission.health.READ_HEART_RATE_VARIABILITY" />
     <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY" />
     <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND" />
 
@@ -76,6 +85,11 @@
             </intent-filter>
         </service>
 
+        <service
+            android:name=".run.PhoneRunService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
         <receiver
             android:name=".widget.TodayWorkoutWidgetProvider"
             android:exported="true"
@@ -111,6 +125,58 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_weekly_summary_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.HcRecoveryWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_hc_recovery_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="dev.paceguard.app.widget.ACTION_REFRESH_HC_RECOVERY" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_hc_recovery_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.HcDailyActivityWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_hc_daily_activity_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="dev.paceguard.app.widget.ACTION_REFRESH_HC_DAILY_ACTIVITY" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_hc_daily_activity_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.HcSleepWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_hc_sleep_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="dev.paceguard.app.widget.ACTION_REFRESH_HC_SLEEP" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_hc_sleep_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.HcHubWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_hc_hub_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="dev.paceguard.app.widget.ACTION_REFRESH_HC_HUB" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_hc_hub_info" />
         </receiver>
 
         <!-- Disable default WorkManager initializer so HiltWorkerFactory is used -->

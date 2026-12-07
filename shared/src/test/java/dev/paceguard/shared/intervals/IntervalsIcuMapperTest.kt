@@ -314,4 +314,84 @@ class IntervalsIcuMapperTest {
         val fallback = plan.elements.first() as IntervalBlock
         assertEquals(BlockTrigger.DurationTrigger(1800), fallback.trigger)
     }
+
+    @Test
+    fun `maps unscheduled Intervals library running workouts and folder labels while skipping non-run`() {
+        val libraryJson = """
+            [
+              {
+                "id": 4401,
+                "folder_id": 77,
+                "type": "Run",
+                "name": "Z2 Builder 45m",
+                "description": "Stay relaxed",
+                "moving_time": 2700,
+                "workout_doc": {
+                  "steps": [
+                    {
+                      "text": "Warmup",
+                      "duration": 600,
+                      "warmup": true,
+                      "hr": { "units": "%lthr", "start": 70.0, "end": 78.0 }
+                    },
+                    {
+                      "text": "Steady Z2",
+                      "duration": 2100,
+                      "hr": { "units": "hr_zone", "value": 2 },
+                      "pace": { "units": "%pace", "start": 80.0, "end": 88.0 }
+                    }
+                  ]
+                }
+              },
+              {
+                "id": 4402,
+                "folder_id": 77,
+                "type": "Ride",
+                "name": "Recovery Spin",
+                "moving_time": 1800
+              },
+              {
+                "id": 4403,
+                "type": "TrailRun",
+                "name": "Unstructured Trail Hill",
+                "moving_time": 3600
+              }
+            ]
+        """.trimIndent()
+
+        val dtos = json.decodeFromString<List<IntervalsLibraryWorkoutDto>>(libraryJson)
+        val profile = AthleteProfile(restingHr = 50, maxHr = 190, lthrBpm = 170, thresholdPaceSecPerKm = 280)
+        val zones = HeartRateZoneCalculator.calculateKarvonenZones(50, 190)
+
+        val mapped0 = IntervalsIcuMapper.mapLibraryWorkoutToWorkoutPlan(
+            workout = dtos[0],
+            profile = profile,
+            zones = zones,
+            folderName = "Base Plan",
+            nowEpochMs = 1700000000000L
+        )
+        assertNotNull(mapped0)
+        mapped0!!
+        assertEquals("icu_lib_4401", mapped0.id)
+        assertEquals("lib_4401", mapped0.externalId)
+        assertEquals(SOURCE_INTERVALS_ICU, mapped0.externalSource)
+        assertNull(mapped0.scheduledDateIso)
+        assertEquals("[Base Plan] Stay relaxed", mapped0.description)
+        assertEquals(2, mapped0.elements.size)
+
+        val block2 = mapped0.elements[1] as IntervalBlock
+        assertEquals(2, block2.targetZone)
+        assertNotNull(block2.hrCeilingBpm)
+        assertNotNull(block2.paceWindow)
+
+        // Ride workout skipped
+        assertNull(IntervalsIcuMapper.mapLibraryWorkoutToWorkoutPlan(dtos[1], profile, zones))
+
+        // Unstructured TrailRun maps with duration fallback
+        val mappedTrail = IntervalsIcuMapper.mapLibraryWorkoutToWorkoutPlan(dtos[2], profile, zones)
+        assertNotNull(mappedTrail)
+        assertNull(mappedTrail!!.scheduledDateIso)
+        assertEquals(1, mappedTrail.elements.size)
+        assertEquals(BlockTrigger.DurationTrigger(3600), (mappedTrail.elements[0] as IntervalBlock).trigger)
+    }
 }
