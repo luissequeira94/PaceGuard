@@ -52,10 +52,15 @@ class IntervalsIcuSyncWorker @AssistedInject constructor(
         private const val PERIODIC_WORK_NAME = "paceguard_intervals_periodic_sync"
         private const val IMMEDIATE_WORK_NAME = "paceguard_intervals_immediate_sync"
 
-        fun schedulePeriodic(context: Context, intervalHours: Long = DEFAULT_INTERVAL_HOURS) {
+        fun schedulePeriodic(
+            context: Context,
+            intervalHours: Long = DEFAULT_INTERVAL_HOURS,
+            policy: ExistingPeriodicWorkPolicy = ExistingPeriodicWorkPolicy.UPDATE
+        ) {
             val hours = intervalHours.coerceIn(1L, 24L)
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiresBatteryNotLow(true)
                 .build()
             val request = PeriodicWorkRequestBuilder<IntervalsIcuSyncWorker>(hours, TimeUnit.HOURS)
                 .setConstraints(constraints)
@@ -63,7 +68,7 @@ class IntervalsIcuSyncWorker @AssistedInject constructor(
                 .build()
             WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                 PERIODIC_WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
+                policy,
                 request
             )
         }

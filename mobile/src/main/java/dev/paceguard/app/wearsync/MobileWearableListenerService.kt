@@ -21,6 +21,7 @@ import dev.paceguard.shared.model.RunMode
 import dev.paceguard.shared.model.SessionUploadEnvelope
 import dev.paceguard.shared.model.SidecarSessionLog
 import dev.paceguard.shared.model.StandaloneSessionBundle
+import dev.paceguard.shared.model.WearRunLogMeta
 import dev.paceguard.shared.sync.DataLayerPaths
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,7 @@ import kotlin.math.roundToInt
 class MobileWearableListenerService : WearableListenerService() {
 
     @Inject lateinit var watchSyncRepository: WatchSyncRepository
+    @Inject lateinit var wearRunLogRepository: WearRunLogRepository
     @Inject lateinit var pendingSidecarLogDao: PendingSidecarLogDao
     @Inject lateinit var runSessionDao: RunSessionDao
     @Inject lateinit var healthConnectManager: HealthConnectManager
@@ -62,8 +64,16 @@ class MobileWearableListenerService : WearableListenerService() {
         }
     }
 
+    private data class IncomingRunLogAsset(
+        val sessionId: String,
+        val asset: Asset,
+        val metaJson: String?,
+        val nodeId: String
+    )
+
     override fun onDataChanged(dataEvents: DataEventBuffer) {
         val assetsToProcess = mutableListOf<Triple<String, Asset, String>>()
+        val runLogsToProcess = mutableListOf<IncomingRunLogAsset>()
         for (event in dataEvents) {
             if (event.type == DataEvent.TYPE_CHANGED) {
                 val path = event.dataItem.uri.path ?: continue
@@ -74,14 +84,62 @@ class MobileWearableListenerService : WearableListenerService() {
                         ?: path.removePrefix(DataLayerPaths.PATH_SESSION_UPLOAD_PREFIX)
                     val nodeId = event.dataItem.uri.host ?: ""
                     assetsToProcess += Triple(sessionId, asset, nodeId)
+                } else if (path.startsWith(DataLayerPaths.PATH_RUN_LOG_UPLOAD_PREFIX)) {
+                    val dataMap = DataMapItem.fromDataItem(event.dataItem).dataMap
+                    val asset = dataMap.getAsset(DataLayerPaths.KEY_LOG_ASSET) ?: continue
+                    val sessionId = dataMap.getString(DataLayerPaths.KEY_LOG_ID)
+                        ?: path.removePrefix(DataLayerPaths.PATH_RUN_LOG_UPLOAD_PREFIX)
+                    val metaJson = dataMap.getString(DataLayerPaths.KEY_LOG_META_JSON)
+                    val nodeId = event.dataItem.uri.host ?: ""
+                    runLogsToProcess += IncomingRunLogAsset(sessionId, asset, metaJson, nodeId)
                 }
             }
         }
 
-        if (assetsToProcess.isNotEmpty()) {
+        if (assetsToProcess.isNotEmpty() || runLogsToProcess.isNotEmpty()) {
             serviceScope.launch {
                 for ((sessionId, asset, sourceNodeId) in assetsToProcess) {
                     processUploadedSession(sessionId, asset, sourceNodeId)
+                }
+                for (logItem in runLogsToProcess) {
+                    processUploadedRunLog(logItem)
+                }
+            }
+        }
+    }
+
+    private suspend fun processUploadedRunLog(item: IncomingRunLogAsset) {
+        runCatching {
+            val fdResp = Wearable.getDataClient(this).getFdForAsset(item.asset).await()
+            val bytes = fdResp.inputStream.use { GZIPInputStream(it).readBytes() }
+            val text = bytes.decodeToString()
+            val now = System.currentTimeMillis()
+            val meta = item.metaJson?.let { raw ->
+                runCatching { json.decodeFromString<WearRunLogMeta>(raw) }.getOrNull()
+            } ?: WearRunLogMeta(
+                sessionId = item.sessionId,
+                workoutName = "Watch Run Log",
+                runMode = "UNKNOWN",
+                startedAtEpochMs = now,
+                endedAtEpochMs = now,
+                durationSec = 0L,
+                totalDistanceMeters = 0.0,
+                rawFixesReceived = 0,
+                acceptedFixes = 0,
+                rejectedFixes = 0
+            )
+            wearRunLogRepository.saveLog(meta, text)
+
+            if (item.nodeId.isNotBlank()) {
+                Wearable.getMessageClient(this)
+                    .sendMessage(item.nodeId, "${DataLayerPaths.PATH_RUN_LOG_ACK_PREFIX}${item.sessionId}", byteArrayOf())
+                    .await()
+            } else {
+                val nodes = Wearable.getNodeClient(this).connectedNodes.await()
+                nodes.forEach { n ->
+                    Wearable.getMessageClient(this)
+                        .sendMessage(n.id, "${DataLayerPaths.PATH_RUN_LOG_ACK_PREFIX}${item.sessionId}", byteArrayOf())
+                        .await()
                 }
             }
         }

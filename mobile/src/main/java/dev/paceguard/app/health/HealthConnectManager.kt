@@ -394,9 +394,11 @@ class HealthConnectManager @Inject constructor(
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val todayStart = today.atStartOfDay(zone).toInstant()
+        val todayEnd = today.plusDays(1).atStartOfDay(zone).toInstant()
         val sevenDaysStart = today.minusDays(7).atStartOfDay(zone).toInstant()
         val now = Instant.now()
         val todayRange = TimeRangeFilter.between(todayStart, now)
+        val todayFullDayRange = TimeRangeFilter.between(todayStart, todayEnd)
 
         var attemptedReads = 0
         var securityDeniedReads = 0
@@ -431,7 +433,20 @@ class HealthConnectManager @Inject constructor(
         var todayDistanceMeters: Double? = null
         if (HealthPermission.getReadPermission(DistanceRecord::class) in granted) {
             todayDistanceMeters = guardRead {
-                client.aggregate(AggregateRequest(setOf(DistanceRecord.DISTANCE_TOTAL), todayRange))[DistanceRecord.DISTANCE_TOTAL]?.inMeters
+                val distanceRecords = readAllRecords(client, DistanceRecord::class, todayFullDayRange)
+                val samples = distanceRecords.map { rec ->
+                    DailyDistanceSample(
+                        packageName = rec.metadata.dataOrigin.packageName,
+                        startEpochMs = rec.startTime.toEpochMilli(),
+                        endEpochMs = rec.endTime.toEpochMilli(),
+                        distanceMeters = rec.distance.inMeters
+                    )
+                }
+                DailyHealthDeduplicator.computeDailyDistanceMeters(
+                    samples = samples,
+                    windowStartMs = todayStart.toEpochMilli(),
+                    windowEndMs = todayEnd.toEpochMilli()
+                )
             }
         }
 

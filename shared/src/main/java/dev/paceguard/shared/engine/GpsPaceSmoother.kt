@@ -15,7 +15,8 @@ data class PaceSnapshot(
     val smoothedSpeedMps: Double,
     val cumulativeDistanceMeters: Double,
     val acceptedFixes: Int,
-    val rejectedFixes: Int
+    val rejectedFixes: Int,
+    val lastDecision: String = "NONE"
 )
 
 /**
@@ -47,11 +48,13 @@ class GpsPaceSmoother(
     private var cumulativeDistanceMeters = 0.0
     private var acceptedFixes = 0
     private var rejectedFixes = 0
+    private var lastDecision: String = "NONE"
 
     @Synchronized
     fun onFix(fix: GpsFix): PaceSnapshot {
         if (fix.accuracyMeters <= 0f || fix.accuracyMeters > maxAccuracyMeters) {
             rejectedFixes++
+            lastDecision = "REJECT_ACCURACY"
             evictExpired(fix.timestampMs)
             return currentSnapshot()
         }
@@ -62,6 +65,7 @@ class GpsPaceSmoother(
             pendingReanchorFix = null
             consecutiveSpikeRejects = 0
             acceptedFixes++
+            lastDecision = "FIRST_ANCHOR"
             recordDoppler(fix)
             return currentSnapshot()
         }
@@ -69,6 +73,7 @@ class GpsPaceSmoother(
         val deltaMs = fix.timestampMs - prev.timestampMs
         if (deltaMs <= 0L) {
             rejectedFixes++
+            lastDecision = "REJECT_NON_MONOTONIC"
             return currentSnapshot()
         }
 
@@ -103,12 +108,14 @@ class GpsPaceSmoother(
                 pendingReanchorFix = null
                 consecutiveSpikeRejects = 0
                 acceptedFixes++
+                lastDecision = "REANCHORED"
                 recordDoppler(fix)
                 evictExpired(fix.timestampMs)
                 return currentSnapshot()
             }
 
             rejectedFixes++
+            lastDecision = "REJECT_SPIKE"
             evictExpired(fix.timestampMs)
             return currentSnapshot()
         }
@@ -117,6 +124,7 @@ class GpsPaceSmoother(
         pendingReanchorFix = null
         consecutiveSpikeRejects = 0
         acceptedFixes++
+        lastDecision = "ACCEPTED"
         cumulativeDistanceMeters += segmentDist
         segments.addLast(Segment(fix.timestampMs, segmentDist, deltaMs))
         recordDoppler(fix)
@@ -163,7 +171,8 @@ class GpsPaceSmoother(
             smoothedSpeedMps = speedMps,
             cumulativeDistanceMeters = cumulativeDistanceMeters,
             acceptedFixes = acceptedFixes,
-            rejectedFixes = rejectedFixes
+            rejectedFixes = rejectedFixes,
+            lastDecision = lastDecision
         )
     }
 
@@ -190,6 +199,7 @@ class GpsPaceSmoother(
         cumulativeDistanceMeters = 0.0
         acceptedFixes = 0
         rejectedFixes = 0
+        lastDecision = "NONE"
     }
 
     private fun recordDoppler(fix: GpsFix) {

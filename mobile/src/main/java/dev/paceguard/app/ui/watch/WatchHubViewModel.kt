@@ -10,12 +10,18 @@ import dev.paceguard.app.data.local.WorkoutDao
 import dev.paceguard.app.data.prefs.AthletePreferencesRepository
 import dev.paceguard.app.health.HcAvailability
 import dev.paceguard.app.health.HealthConnectManager
+import dev.paceguard.app.wearsync.SyncedWearRunLog
 import dev.paceguard.app.wearsync.WatchSyncRepository
 import dev.paceguard.app.wearsync.WatchSyncStatus
+import dev.paceguard.app.wearsync.WearRunLogRepository
+import dev.paceguard.shared.model.DistanceUnit
 import dev.paceguard.shared.model.WorkoutPlan
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
@@ -32,6 +38,7 @@ data class MobileReadinessState(
 class WatchHubViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val watchSyncRepository: WatchSyncRepository,
+    private val wearRunLogRepository: WearRunLogRepository,
     private val workoutDao: WorkoutDao,
     private val prefsRepo: AthletePreferencesRepository,
     private val healthConnectManager: HealthConnectManager,
@@ -39,6 +46,12 @@ class WatchHubViewModel @Inject constructor(
 ) : ViewModel() {
 
     val watchStatus: StateFlow<WatchSyncStatus> = watchSyncRepository.status
+
+    val runLogs: StateFlow<List<SyncedWearRunLog>> = wearRunLogRepository.logs
+
+    val distanceUnit: StateFlow<DistanceUnit> = prefsRepo.profileFlow
+        .map { it.distanceUnit }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DistanceUnit.KM)
 
     private val _readiness = MutableStateFlow(MobileReadinessState())
     val readiness: StateFlow<MobileReadinessState> = _readiness.asStateFlow()
@@ -90,6 +103,25 @@ class WatchHubViewModel @Inject constructor(
                 onSuccess = { if (it.isConnected) "ALL DATA SYNCED" else "QUEUED FOR WATCH" },
                 onFailure = { "SYNC ERROR" }
             )
+        }
+    }
+
+    fun pullWatchLogs() {
+        viewModelScope.launch {
+            val sent = watchSyncRepository.requestWatchLogSync()
+            _statusMsg.value = if (sent) "REQUESTED WATCH LOGS" else "WATCH OFFLINE"
+        }
+    }
+
+    fun loadLogText(sessionId: String, onLoaded: (String) -> Unit) {
+        viewModelScope.launch {
+            onLoaded(wearRunLogRepository.readLogText(sessionId))
+        }
+    }
+
+    fun deleteRunLog(sessionId: String) {
+        viewModelScope.launch {
+            wearRunLogRepository.deleteLog(sessionId)
         }
     }
 }

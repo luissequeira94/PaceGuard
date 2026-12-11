@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.paceguard.app.data.local.FootwearEntity
 import dev.paceguard.app.health.HcAvailability
 import dev.paceguard.app.health.HealthConnectManager
 import dev.paceguard.app.ui.theme.AdaptiveButtonPair
@@ -56,6 +57,7 @@ import dev.paceguard.app.widget.WidgetDataFormatter
 import dev.paceguard.app.widget.WidgetTone
 import dev.paceguard.shared.engine.RunningAnalyticsMath
 import dev.paceguard.shared.model.DataSourceTag
+import dev.paceguard.shared.model.DistanceUnit
 import dev.paceguard.shared.model.TorsionalFeel
 import dev.paceguard.shared.model.ZoneBound
 import java.text.SimpleDateFormat
@@ -111,6 +113,7 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
 
     var showAthleteProfile by remember { mutableStateOf(false) }
     var showAddShoe by remember { mutableStateOf(false) }
+    var editingShoeId by remember { mutableStateOf<String?>(null) }
     var showZoneEditor by remember { mutableStateOf(false) }
 
     val recoveryModel = remember(hcStats) { WidgetDataFormatter.formatHcRecovery(hcStats) }
@@ -650,7 +653,10 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                 trailing = {
                     TacticalOutlinedButton(
                         text = if (showAddShoe) "CLOSE" else "+ ADD SHOE",
-                        onClick = { showAddShoe = !showAddShoe },
+                        onClick = {
+                            showAddShoe = !showAddShoe
+                            if (showAddShoe) editingShoeId = null
+                        },
                         borderColor = PaceGuardColors.SignalLime,
                         contentColor = PaceGuardColors.SignalLime
                     )
@@ -659,75 +665,24 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
             Spacer(modifier = Modifier.height(8.dp))
 
             if (showAddShoe) {
-                var model by remember { mutableStateOf("") }
-                var stack by remember { mutableStateOf("36") }
-                var drop by remember { mutableStateOf("8") }
-                var initDist by remember { mutableStateOf("0") }
-                var maxDist by remember(unit) {
-                    mutableStateOf("%.0f".format(Locale.US, RunningAnalyticsMath.kmToUnit(600.0, unit)))
-                }
-                var feel by remember { mutableStateOf(TorsionalFeel.MODERATE) }
-
-                InstrumentCard(elevated = true) {
-                    ProfileTextField(value = model, onValueChange = { model = it }, label = "MODEL NAME")
-                    Spacer(modifier = Modifier.height(8.dp))
-                    ResponsiveGrid(
-                        normalColumns = 2,
-                        largeFontColumns = 2,
-                        horizontalSpacing = 8.dp,
-                        verticalSpacing = 8.dp,
-                        items = listOf(
-                            { mod -> ProfileNumberField(stack, { stack = it.filter(Char::isDigit) }, "STACK (MM)", mod) },
-                            { mod -> ProfileNumberField(drop, { drop = it.filter(Char::isDigit) }, "DROP (MM)", mod) },
-                            { mod -> ProfileNumberField(initDist, { initDist = it }, "PRIOR $unitLabel", mod, decimal = true) },
-                            { mod -> ProfileNumberField(maxDist, { maxDist = it }, "MAX LIMIT ($unitLabel)", mod, decimal = true) }
+                ShoeEditorCard(
+                    existingShoe = null,
+                    unit = unit,
+                    unitLabel = unitLabel,
+                    onCancel = { showAddShoe = false },
+                    onSave = { modelName, stackMm, dropMm, feel, priorKm, maxKm ->
+                        viewModel.addOrUpdateShoe(
+                            modelName = modelName,
+                            stackHeightMm = stackMm,
+                            heelDropMm = dropMm,
+                            torsionalFeel = feel,
+                            initialKm = priorKm,
+                            maxKm = maxKm
                         )
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("TORSIONAL FEEL", style = PaceGuardType.MetricHeader)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        TorsionalFeel.entries.forEach { f ->
-                            Surface(
-                                modifier = Modifier.clickable { feel = f },
-                                shape = RoundedCornerShape(4.dp),
-                                color = if (feel == f) PaceGuardColors.SignalLime.copy(alpha = 0.16f) else PaceGuardColors.SurfaceCard,
-                                border = BorderStroke(1.dp, if (feel == f) PaceGuardColors.SignalLime else PaceGuardColors.HairlineBorder)
-                            ) {
-                                Text(
-                                    text = f.name,
-                                    style = PaceGuardType.MetricHeader.copy(
-                                        color = if (feel == f) PaceGuardColors.SignalLime else PaceGuardColors.TextSecondary
-                                    ),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
+                        showAddShoe = false
+                        Toast.makeText(context, "SHOE ADDED", Toast.LENGTH_SHORT).show()
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    TacticalPrimaryButton(
-                        text = "ADD FOOTWEAR",
-                        onClick = {
-                            if (model.isNotBlank()) {
-                                val priorKm = RunningAnalyticsMath.unitToKm(initDist.toDoubleOrNull() ?: 0.0, unit)
-                                val limitKm = RunningAnalyticsMath.unitToKm(maxDist.toDoubleOrNull() ?: 600.0, unit)
-                                viewModel.addOrUpdateShoe(
-                                    modelName = model,
-                                    stackHeightMm = stack.toIntOrNull() ?: 34,
-                                    heelDropMm = drop.toIntOrNull() ?: 8,
-                                    torsionalFeel = feel,
-                                    initialKm = priorKm,
-                                    maxKm = limitKm
-                                )
-                                showAddShoe = false
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                )
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
@@ -744,6 +699,8 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                         else -> PaceGuardColors.SignalLime
                     }
                     val totalDisplay = RunningAnalyticsMath.kmToUnit(totalKm, unit)
+                    val priorDisplay = RunningAnalyticsMath.kmToUnit(shoe.initialKm, unit)
+                    val loggedDisplay = RunningAnalyticsMath.kmToUnit(shoe.loggedKm, unit)
                     val maxDisplay = RunningAnalyticsMath.kmToUnit(safeMaxKm, unit)
 
                     InstrumentCard(
@@ -768,6 +725,12 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                                     text = "${shoe.stackHeightMm}MM STACK / ${shoe.heelDropMm}MM DROP / ${shoe.torsionalFeel}",
                                     style = PaceGuardType.NumericSmall.copy(color = PaceGuardColors.TextSecondary)
                                 )
+                                if (shoe.initialKm > 0.0) {
+                                    Text(
+                                        text = "PRIOR ${"%.1f".format(priorDisplay)} + APP ${"%.1f".format(loggedDisplay)} $unitLabel",
+                                        style = PaceGuardType.MetricHeader
+                                    )
+                                }
                             }
                             Text(
                                 text = "${"%.1f".format(totalDisplay)} / ${"%.0f".format(maxDisplay)} $unitLabel",
@@ -803,15 +766,49 @@ fun ProfileScreen(viewModel: ProfileViewModel) {
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             TacticalOutlinedButton(
+                                text = if (editingShoeId == shoe.id) "CANCEL EDIT" else "EDIT",
+                                onClick = {
+                                    editingShoeId = if (editingShoeId == shoe.id) null else shoe.id
+                                    showAddShoe = false
+                                },
+                                borderColor = PaceGuardColors.Zone2,
+                                contentColor = PaceGuardColors.Zone2
+                            )
+                            TacticalOutlinedButton(
                                 text = if (shoe.isRetired) "UNRETIRE" else "RETIRE",
                                 onClick = { viewModel.toggleRetireShoe(shoe) }
                             )
                             TacticalOutlinedButton(
                                 text = "DELETE",
-                                onClick = { viewModel.deleteShoe(shoe.id) },
+                                onClick = {
+                                    if (editingShoeId == shoe.id) editingShoeId = null
+                                    viewModel.deleteShoe(shoe.id)
+                                },
                                 contentColor = PaceGuardColors.Zone5
                             )
                         }
+                    }
+
+                    if (editingShoeId == shoe.id) {
+                        ShoeEditorCard(
+                            existingShoe = shoe,
+                            unit = unit,
+                            unitLabel = unitLabel,
+                            onCancel = { editingShoeId = null },
+                            onSave = { modelName, stackMm, dropMm, feel, priorKm, maxKm ->
+                                viewModel.addOrUpdateShoe(
+                                    existingId = shoe.id,
+                                    modelName = modelName,
+                                    stackHeightMm = stackMm,
+                                    heelDropMm = dropMm,
+                                    torsionalFeel = feel,
+                                    initialKm = priorKm,
+                                    maxKm = maxKm
+                                )
+                                editingShoeId = null
+                                Toast.makeText(context, "SHOE UPDATED", Toast.LENGTH_SHORT).show()
+                            }
+                        )
                     }
                 }
             }
@@ -917,5 +914,124 @@ private fun HealthStatTile(
                 )
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ShoeEditorCard(
+    existingShoe: FootwearEntity?,
+    unit: DistanceUnit,
+    unitLabel: String,
+    onCancel: () -> Unit,
+    onSave: (modelName: String, stackMm: Int, dropMm: Int, feel: TorsionalFeel, priorKm: Double, maxKm: Double) -> Unit
+) {
+    var model by remember(existingShoe?.id) { mutableStateOf(existingShoe?.modelName ?: "") }
+    var stack by remember(existingShoe?.id) { mutableStateOf((existingShoe?.stackHeightMm ?: 36).toString()) }
+    var drop by remember(existingShoe?.id) { mutableStateOf((existingShoe?.heelDropMm ?: 8).toString()) }
+    var priorDist by remember(existingShoe?.id, unit) {
+        mutableStateOf(
+            existingShoe?.let {
+                "%.1f".format(Locale.US, RunningAnalyticsMath.kmToUnit(it.initialKm, unit))
+            } ?: "0"
+        )
+    }
+    var maxDist by remember(existingShoe?.id, unit) {
+        mutableStateOf(
+            "%.0f".format(Locale.US, RunningAnalyticsMath.kmToUnit(existingShoe?.maxKm ?: 600.0, unit))
+        )
+    }
+    var feel by remember(existingShoe?.id) {
+        mutableStateOf(
+            existingShoe?.torsionalFeel?.let { raw ->
+                runCatching { TorsionalFeel.valueOf(raw) }.getOrNull()
+            } ?: TorsionalFeel.MODERATE
+        )
+    }
+
+    InstrumentCard(elevated = true) {
+        Text(
+            text = if (existingShoe == null) "ADD NEW SHOE" else "EDIT ${existingShoe.modelName.uppercase()}",
+            style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.SignalLime)
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        ProfileTextField(value = model, onValueChange = { model = it }, label = "MODEL NAME")
+        Spacer(modifier = Modifier.height(8.dp))
+        ResponsiveGrid(
+            normalColumns = 2,
+            largeFontColumns = 2,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
+            items = listOf(
+                { mod -> ProfileNumberField(stack, { stack = it.filter(Char::isDigit) }, "STACK (MM)", mod) },
+                { mod -> ProfileNumberField(drop, { drop = it.filter(Char::isDigit) }, "DROP (MM)", mod) },
+                { mod -> ProfileNumberField(priorDist, { priorDist = it }, "PRIOR MILEAGE ($unitLabel)", mod, decimal = true) },
+                { mod -> ProfileNumberField(maxDist, { maxDist = it }, "MAX LIMIT ($unitLabel)", mod, decimal = true) }
+            )
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = if (existingShoe == null) {
+                "Enter any distance already logged on these shoes before adding them."
+            } else {
+                val appLogged = "%.1f".format(Locale.US, RunningAnalyticsMath.kmToUnit(existingShoe.loggedKm, unit))
+                "App-logged: $appLogged $unitLabel • Total = Prior + App-logged"
+            },
+            style = PaceGuardType.MaterialTypography.bodySmall
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text("TORSIONAL FEEL", style = PaceGuardType.MetricHeader)
+        Spacer(modifier = Modifier.height(4.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            TorsionalFeel.entries.forEach { f ->
+                Surface(
+                    modifier = Modifier.clickable { feel = f },
+                    shape = RoundedCornerShape(4.dp),
+                    color = if (feel == f) PaceGuardColors.SignalLime.copy(alpha = 0.16f) else PaceGuardColors.SurfaceCard,
+                    border = BorderStroke(1.dp, if (feel == f) PaceGuardColors.SignalLime else PaceGuardColors.HairlineBorder)
+                ) {
+                    Text(
+                        text = f.name,
+                        style = PaceGuardType.MetricHeader.copy(
+                            color = if (feel == f) PaceGuardColors.SignalLime else PaceGuardColors.TextSecondary
+                        ),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        AdaptiveButtonPair(
+            first = { mod ->
+                TacticalOutlinedButton(
+                    text = "CANCEL",
+                    onClick = onCancel,
+                    modifier = mod
+                )
+            },
+            second = { mod ->
+                TacticalPrimaryButton(
+                    text = if (existingShoe == null) "ADD FOOTWEAR" else "SAVE CHANGES",
+                    enabled = model.isNotBlank(),
+                    onClick = {
+                        val parsedPrior = priorDist.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                        val parsedMax = maxDist.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(50.0)
+                            ?: RunningAnalyticsMath.kmToUnit(600.0, unit)
+                        onSave(
+                            model.trim(),
+                            stack.toIntOrNull() ?: 34,
+                            drop.toIntOrNull() ?: 8,
+                            feel,
+                            RunningAnalyticsMath.unitToKm(parsedPrior, unit),
+                            RunningAnalyticsMath.unitToKm(parsedMax, unit).coerceAtLeast(100.0)
+                        )
+                    },
+                    modifier = mod
+                )
+            }
+        )
     }
 }

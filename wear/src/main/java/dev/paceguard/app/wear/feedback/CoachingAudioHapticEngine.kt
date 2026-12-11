@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.PI
@@ -61,6 +62,7 @@ class CoachingAudioHapticEngine @Inject constructor(
     private var speakJob: Job? = null
     @Volatile private var pendingSpeech: Pair<AlertSignal, BlockType>? = null
     @Volatile private var pendingSpeechAtMs: Long = 0L
+    private val chimeCache = ConcurrentHashMap<ChimeSpec, ShortArray>()
 
     private val focusAudioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
@@ -213,7 +215,7 @@ class CoachingAudioHapticEngine @Inject constructor(
     }
 
     private fun playPreSpeechChime(type: AlertType, blockType: BlockType) {
-        val (f1, d1, gapMs, f2, d2) = when (type) {
+        val spec = when (type) {
             AlertType.INTERVAL_TRANSITION -> {
                 if (blockType == BlockType.RUN || blockType == BlockType.WARMUP) {
                     ChimeSpec(660.0, 85, 35, 880.0, 120)
@@ -227,14 +229,16 @@ class CoachingAudioHapticEngine @Inject constructor(
         }
 
         val sampleRate = 22_050
-        val pcm = buildTwoToneChimePcm16(
-            sampleRate = sampleRate,
-            freq1Hz = f1,
-            dur1Ms = d1,
-            gapMs = gapMs,
-            freq2Hz = f2,
-            dur2Ms = d2
-        )
+        val pcm = chimeCache.getOrPut(spec) {
+            buildTwoToneChimePcm16(
+                sampleRate = sampleRate,
+                freq1Hz = spec.f1,
+                dur1Ms = spec.d1,
+                gapMs = spec.gapMs,
+                freq2Hz = spec.f2,
+                dur2Ms = spec.d2
+            )
+        }
         val bufferSize = pcm.size * 2
 
         runCatching {
@@ -253,7 +257,7 @@ class CoachingAudioHapticEngine @Inject constructor(
             try {
                 track.write(pcm, 0, pcm.size)
                 track.play()
-                val totalMs = (d1 + gapMs + d2).toLong() + 25L
+                val totalMs = (spec.d1 + spec.gapMs + spec.d2).toLong() + 25L
                 Thread.sleep(totalMs)
                 track.stop()
             } finally {

@@ -19,13 +19,16 @@ import dev.paceguard.shared.model.DistanceUnit
 import dev.paceguard.shared.model.IntervalBlock
 import dev.paceguard.shared.model.StarterWorkouts
 import dev.paceguard.shared.model.WorkoutPlan
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
@@ -47,6 +50,7 @@ class WorkoutsViewModel @Inject constructor(
                 runCatching { json.decodeFromString<WorkoutPlan>(entity.planJson) }.getOrNull()
             }
         }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val watchStatus: StateFlow<WatchSyncStatus> = watchSyncRepository.status
@@ -72,19 +76,21 @@ class WorkoutsViewModel @Inject constructor(
     }
 
     private suspend fun seedStarterWorkoutsIfNeeded() {
-        if (!prefsRepo.hasSeededTemplates() && workoutDao.count() == 0) {
-            val now = System.currentTimeMillis()
-            val starters = StarterWorkouts.defaultTemplates(now).map { plan ->
-                WorkoutEntity(
-                    id = plan.id,
-                    name = plan.name,
-                    planJson = json.encodeToString(plan),
-                    updatedAtEpochMs = now,
-                    isStarterTemplate = true
-                )
+        withContext(Dispatchers.IO) {
+            if (!prefsRepo.hasSeededTemplates() && workoutDao.count() == 0) {
+                val now = System.currentTimeMillis()
+                val starters = StarterWorkouts.defaultTemplates(now).map { plan ->
+                    WorkoutEntity(
+                        id = plan.id,
+                        name = plan.name,
+                        planJson = json.encodeToString(plan),
+                        updatedAtEpochMs = now,
+                        isStarterTemplate = true
+                    )
+                }
+                workoutDao.upsertAll(starters)
+                prefsRepo.markSeededTemplates()
             }
-            workoutDao.upsertAll(starters)
-            prefsRepo.markSeededTemplates()
         }
     }
 
@@ -147,8 +153,10 @@ class WorkoutsViewModel @Inject constructor(
     fun pushToWatch() {
         viewModelScope.launch {
             _pushMessage.value = "PUSHING..."
-            val allPlans = workoutDao.getAll().mapNotNull {
-                runCatching { json.decodeFromString<WorkoutPlan>(it.planJson) }.getOrNull()
+            val allPlans = withContext(Dispatchers.IO) {
+                workoutDao.getAll().mapNotNull {
+                    runCatching { json.decodeFromString<WorkoutPlan>(it.planJson) }.getOrNull()
+                }
             }
             val result = watchSyncRepository.pushAllToWatch(
                 profile = prefsRepo.getProfile(),

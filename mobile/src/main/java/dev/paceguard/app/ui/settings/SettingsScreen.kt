@@ -26,7 +26,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -142,27 +148,61 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
             InstrumentCard {
                 Text("THEME MODE", style = PaceGuardType.MetricHeader)
                 Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    AppThemeMode.entries.forEach { mode ->
-                        val isSelected = appearance.themeMode == mode
-                        Surface(
-                            modifier = Modifier.clickable { viewModel.setThemeMode(mode) },
-                            shape = RoundedCornerShape(4.dp),
-                            color = if (isSelected) PaceGuardColors.SignalLime.copy(alpha = 0.16f) else PaceGuardColors.ElevatedSurface,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isSelected) PaceGuardColors.SignalLime else PaceGuardColors.HairlineBorder
-                            )
+                var themeMenuExpanded by remember { mutableStateOf(false) }
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { themeMenuExpanded = true },
+                        shape = RoundedCornerShape(6.dp),
+                        color = PaceGuardColors.ElevatedSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (themeMenuExpanded) PaceGuardColors.SignalLime else PaceGuardColors.HairlineBorder
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = mode.displayName,
-                                style = PaceGuardType.MetricHeader.copy(
-                                    color = if (isSelected) PaceGuardColors.SignalLime else PaceGuardColors.TextSecondary
-                                ),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                text = appearance.themeMode.displayName,
+                                style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (themeMenuExpanded) {
+                                    Icons.Default.KeyboardArrowUp
+                                } else {
+                                    Icons.Default.KeyboardArrowDown
+                                },
+                                contentDescription = "Select theme mode",
+                                tint = PaceGuardColors.SignalLime
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = themeMenuExpanded,
+                        onDismissRequest = { themeMenuExpanded = false },
+                        containerColor = PaceGuardColors.SurfaceCard
+                    ) {
+                        AppThemeMode.entries.forEach { mode ->
+                            val isSelected = appearance.themeMode == mode
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = mode.displayName,
+                                        style = PaceGuardType.MetricHeader.copy(
+                                            color = if (isSelected) PaceGuardColors.SignalLime else PaceGuardColors.TextPrimary
+                                        )
+                                    )
+                                },
+                                onClick = {
+                                    viewModel.setThemeMode(mode)
+                                    themeMenuExpanded = false
+                                }
                             )
                         }
                     }
@@ -171,64 +211,77 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Text("BASE COLOR SCHEME", style = PaceGuardType.MetricHeader)
                 Spacer(modifier = Modifier.height(6.dp))
-                ResponsiveGrid(
-                    normalColumns = 2,
-                    largeFontColumns = 2,
-                    horizontalSpacing = 8.dp,
-                    verticalSpacing = 8.dp,
-                    items = AppColorScheme.entries.map { scheme ->
-                        { mod ->
+                var schemeMenuExpanded by remember { mutableStateOf(false) }
+                val selectedPreviewPalette = remember(effectiveDark, appearance.colorScheme) {
+                    PaceGuardPalette.resolve(isDark = effectiveDark, scheme = appearance.colorScheme)
+                }
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { schemeMenuExpanded = true },
+                        shape = RoundedCornerShape(6.dp),
+                        color = PaceGuardColors.ElevatedSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (schemeMenuExpanded) PaceGuardColors.SignalLime else PaceGuardColors.HairlineBorder
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ColorSchemeSwatch(selectedPreviewPalette)
+                            Text(
+                                text = appearance.colorScheme.displayName,
+                                style = PaceGuardType.MetricHeader.copy(color = PaceGuardColors.TextPrimary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (schemeMenuExpanded) {
+                                    Icons.Default.KeyboardArrowUp
+                                } else {
+                                    Icons.Default.KeyboardArrowDown
+                                },
+                                contentDescription = "Select base color scheme",
+                                tint = PaceGuardColors.SignalLime
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = schemeMenuExpanded,
+                        onDismissRequest = { schemeMenuExpanded = false },
+                        containerColor = PaceGuardColors.SurfaceCard
+                    ) {
+                        AppColorScheme.entries.forEach { scheme ->
                             val isSelected = appearance.colorScheme == scheme
                             val previewPalette = remember(effectiveDark, scheme) {
                                 PaceGuardPalette.resolve(isDark = effectiveDark, scheme = scheme)
                             }
-                            Surface(
-                                modifier = mod.clickable { viewModel.setColorScheme(scheme) },
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (isSelected) {
-                                    PaceGuardColors.SignalLime.copy(alpha = 0.12f)
-                                } else {
-                                    PaceGuardColors.ElevatedSurface
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    ColorSchemeSwatch(previewPalette)
                                 },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSelected) PaceGuardColors.SignalLime else PaceGuardColors.HairlineBorder
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .clip(CircleShape)
-                                            .background(previewPalette.canvas)
-                                            .border(2.dp, previewPalette.accent, CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(previewPalette.accent)
-                                        )
-                                    }
+                                text = {
                                     Text(
                                         text = scheme.displayName,
                                         style = PaceGuardType.MetricHeader.copy(
                                             color = if (isSelected) PaceGuardColors.SignalLime else PaceGuardColors.TextPrimary
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                        )
                                     )
+                                },
+                                onClick = {
+                                    viewModel.setColorScheme(scheme)
+                                    schemeMenuExpanded = false
                                 }
-                            }
+                            )
                         }
                     }
-                )
+                }
             }
         }
 
@@ -768,6 +821,25 @@ private fun AboutInfoRow(label: String, value: String) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun ColorSchemeSwatch(palette: PaceGuardPalette) {
+    Box(
+        modifier = Modifier
+            .size(20.dp)
+            .clip(CircleShape)
+            .background(palette.canvas)
+            .border(2.dp, palette.accent, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(palette.accent)
         )
     }
 }

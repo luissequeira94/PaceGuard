@@ -180,4 +180,46 @@ class GpsPaceSmootherTest {
         assertTrue(snap.cumulativeDistanceMeters in 15.0..18.5)
         assertNotNull(snap.smoothedPaceSecPerKm)
     }
+
+    @Test
+    fun `replays OnePlus Watch 3 125m accuracy log coordinates with valid distance and pace`() {
+        val smoother = GpsPaceSmoother(maxAccuracyMeters = 250f, maxPlausibleSpeedMps = 12.0)
+        val fixes = listOf(
+            Triple(37.03390, -7.82829, 1.96f),
+            Triple(37.03388, -7.82828, 1.90f),
+            Triple(37.03387, -7.82827, 1.90f),
+            Triple(37.03385, -7.82828, 1.90f),
+            Triple(37.03383, -7.82828, 1.96f),
+            Triple(37.03382, -7.82830, 1.85f),
+            Triple(37.03380, -7.82830, 1.90f),
+            Triple(37.03378, -7.82831, 1.90f),
+            Triple(37.03377, -7.82832, 1.96f),
+            Triple(37.03376, -7.82834, 1.90f),
+            Triple(37.03376, -7.82836, 1.90f),
+            Triple(37.03375, -7.82837, 1.85f),
+            Triple(37.03375, -7.82839, 1.75f),
+            Triple(37.03374, -7.82841, 1.80f),
+            Triple(37.03372, -7.82842, 1.80f),
+            Triple(37.03370, -7.82843, 1.96f),
+            Triple(37.03368, -7.82843, 1.96f),
+            Triple(37.03366, -7.82845, 1.96f)
+        )
+        fixes.forEachIndexed { idx, (lat, lon, spd) ->
+            smoother.onFix(
+                GpsFix(
+                    lat = lat,
+                    lon = lon,
+                    accuracyMeters = 125.0f,
+                    timestampMs = (idx + 1) * 1_000L,
+                    speedMps = spd
+                )
+            )
+        }
+        val snap = smoother.currentSnapshot(fixes.size * 1_000L)
+        assertEquals(fixes.size, snap.acceptedFixes)
+        assertEquals(0, snap.rejectedFixes)
+        assertTrue(snap.cumulativeDistanceMeters in 25.0..40.0)
+        assertNotNull(snap.smoothedPaceSecPerKm)
+        assertTrue(snap.smoothedPaceSecPerKm!! in 480..580)
+    }
 }

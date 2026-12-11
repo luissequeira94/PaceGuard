@@ -80,7 +80,7 @@ fun HomeScreen(
                         if (!gpsStatus.hasPermission) {
                             onOpenReadiness()
                         } else {
-                            viewModel.startPreRunGpsProbe()
+                            viewModel.startPreRunGpsProbe(highAccuracyHardware = true)
                         }
                     },
                     modifier = Modifier

@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
                 var showLoading by rememberSaveable { mutableStateOf(true) }
                 LaunchedEffect(showLoading) {
                     if (showLoading) {
-                        delay(1300L)
+                        delay(450L)
                         showLoading = false
                     }
                 }

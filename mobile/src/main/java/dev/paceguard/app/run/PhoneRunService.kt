@@ -144,6 +144,10 @@ class PhoneRunService : Service(), SensorEventListener {
     private var activeBanner: String? = null
     private var activeBannerZone: Int = 2
     private var bannerClearAtMs: Long = 0L
+    private var lastNotificationElapsedMs: Long = 0L
+    private var lastNotifiedPaused: Boolean? = null
+    private var lastNotifiedBlockLabel: String? = null
+    private var hasLocationPermCached: Boolean = true
 
     private val speedHistory = mutableListOf<SpeedSample>()
     private val cadenceHistory = mutableListOf<CadenceSample>()
@@ -331,6 +335,10 @@ class PhoneRunService : Service(), SensorEventListener {
             lastValidGpsFixElapsedMs = 0L
             lastGpsAccuracyMeters = null
             lastFedFixElapsedMs = 0L
+            lastNotificationElapsedMs = 0L
+            lastNotifiedPaused = null
+            lastNotifiedBlockLabel = null
+            hasLocationPermCached = hasAnyLocation()
 
             val sm = IntervalStateMachine(workoutPlan)
             val initSnap = sm.start(sessionStartMs)
@@ -381,7 +389,7 @@ class PhoneRunService : Service(), SensorEventListener {
                 }
             }
             val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1_000L)
-                .setMinUpdateIntervalMillis(500L)
+                .setMinUpdateIntervalMillis(1_000L)
                 .setMinUpdateDistanceMeters(0f)
                 .setMaxUpdateDelayMillis(1_000L)
                 .setGranularity(Granularity.GRANULARITY_PERMISSION_LEVEL)
@@ -393,7 +401,7 @@ class PhoneRunService : Service(), SensorEventListener {
         }
         if (hasActivityRecognition()) {
             sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)?.let { stepSensor ->
-                sensorManager.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_FASTEST)
+                sensorManager.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_NORMAL, 1_500_000)
             }
         }
     }
@@ -406,7 +414,7 @@ class PhoneRunService : Service(), SensorEventListener {
                 val elapsedNow = SystemClock.elapsedRealtime()
                 val sm = stateMachine ?: break
                 val paceSnap = gpsSmoother.currentSnapshot(elapsedNow)
-                val cadence = cadenceEstimator.currentCadenceSpm(now)
+                val cadence = cadenceEstimator.currentCadenceSpm(elapsedNow)
 
                 val tickResult = sm.tick(
                     nowMs = now,
@@ -480,14 +488,22 @@ class PhoneRunService : Service(), SensorEventListener {
                     targetPaceWindow = block.paceWindow,
                     targetCadenceFloorSpm = block.cadenceFloorSpm ?: athleteProfile.targetCadenceFloorSpm,
                     distanceUnit = athleteProfile.distanceUnit,
-                    hasGpsPermission = hasAnyLocation(),
+                    hasGpsPermission = hasLocationPermCached,
                     isGpsLocked = (elapsedNow - lastValidGpsFixElapsedMs) <= 15_000L && lastValidGpsFixElapsedMs > 0L,
                     gpsAccuracyMeters = lastGpsAccuracyMeters,
                     activeAlertBanner = activeBanner,
                     activeAlertZoneColor = activeBannerZone
                 )
                 stateHolder.update(uiState)
-                updateNotification(uiState)
+                val shouldNotify = (elapsedNow - lastNotificationElapsedMs) >= 5_000L ||
+                    lastNotifiedPaused != uiState.isPaused ||
+                    lastNotifiedBlockLabel != uiState.blockLabel
+                if (shouldNotify) {
+                    lastNotificationElapsedMs = elapsedNow
+                    lastNotifiedPaused = uiState.isPaused
+                    lastNotifiedBlockLabel = uiState.blockLabel
+                    updateNotification(uiState)
+                }
 
                 delay(1_000L)
             }
@@ -688,7 +704,12 @@ class PhoneRunService : Service(), SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type == Sensor.TYPE_STEP_DETECTOR) {
-            cadenceEstimator.onStep(System.currentTimeMillis())
+            val stepMs = if (event.timestamp > 0L) {
+                event.timestamp / 1_000_000L
+            } else {
+                SystemClock.elapsedRealtime()
+            }
+            cadenceEstimator.onStep(stepMs)
         }
     }
 

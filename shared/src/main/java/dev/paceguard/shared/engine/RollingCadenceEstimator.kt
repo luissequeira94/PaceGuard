@@ -12,6 +12,7 @@ class RollingCadenceEstimator(
 ) {
     private val stepTimestamps = ArrayDeque<Long>()
 
+    @Synchronized
     fun onStep(timestampMs: Long) {
         if (stepTimestamps.isNotEmpty() && timestampMs < stepTimestamps.last()) {
             return
@@ -20,6 +21,7 @@ class RollingCadenceEstimator(
         evictOld(timestampMs)
     }
 
+    @Synchronized
     fun currentCadenceSpm(nowMs: Long): Int {
         evictOld(nowMs)
         if (stepTimestamps.size < 3) return 0
@@ -34,6 +36,7 @@ class RollingCadenceEstimator(
         return ((intervals / (spanMs / 1000.0)) * 60.0).roundToInt().coerceIn(0, 260)
     }
 
+    @Synchronized
     fun reset() {
         stepTimestamps.clear()
     }

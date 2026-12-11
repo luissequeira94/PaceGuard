@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.PI
@@ -59,6 +60,7 @@ class PhoneAudioCoach @Inject constructor(
     private var speakJob: Job? = null
     @Volatile private var pendingSpeech: Pair<AlertSignal, BlockType>? = null
     @Volatile private var pendingSpeechAtMs: Long = 0L
+    private val chimeCache = ConcurrentHashMap<ChimeSpec, ShortArray>()
 
     private val focusAudioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
@@ -207,7 +209,7 @@ class PhoneAudioCoach @Inject constructor(
     }
 
     private fun playPreSpeechChime(type: AlertType, blockType: BlockType) {
-        val (f1, d1, gapMs, f2, d2) = when (type) {
+        val spec = when (type) {
             AlertType.INTERVAL_TRANSITION -> {
                 if (blockType == BlockType.RUN || blockType == BlockType.WARMUP) {
                     ChimeSpec(660.0, 85, 35, 880.0, 120)
@@ -221,12 +223,15 @@ class PhoneAudioCoach @Inject constructor(
         }
 
         val sampleRate = 22_050
-        val n1 = (sampleRate * d1) / 1000
-        val nGap = (sampleRate * gapMs) / 1000
-        val n2 = (sampleRate * d2) / 1000
-        val pcm = ShortArray(n1 + nGap + n2)
-        writeToneWithEnvelope(pcm, 0, n1, sampleRate, f1)
-        writeToneWithEnvelope(pcm, n1 + nGap, n2, sampleRate, f2)
+        val pcm = chimeCache.getOrPut(spec) {
+            val n1 = (sampleRate * spec.d1) / 1000
+            val nGap = (sampleRate * spec.gapMs) / 1000
+            val n2 = (sampleRate * spec.d2) / 1000
+            ShortArray(n1 + nGap + n2).also { out ->
+                writeToneWithEnvelope(out, 0, n1, sampleRate, spec.f1)
+                writeToneWithEnvelope(out, n1 + nGap, n2, sampleRate, spec.f2)
+            }
+        }
 
         runCatching {
             val track = AudioTrack.Builder()
@@ -244,7 +249,7 @@ class PhoneAudioCoach @Inject constructor(
             try {
                 track.write(pcm, 0, pcm.size)
                 track.play()
-                Thread.sleep((d1 + gapMs + d2).toLong() + 25L)
+                Thread.sleep((spec.d1 + spec.gapMs + spec.d2).toLong() + 25L)
                 track.stop()
             } finally {
                 track.release()

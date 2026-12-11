@@ -34,10 +34,13 @@ import dev.paceguard.shared.model.RunMode
 import dev.paceguard.shared.model.StarterWorkouts
 import dev.paceguard.shared.model.WorkoutPlan
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -119,7 +122,10 @@ class WearViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RunMode.SIDECAR)
 
-    val pendingUploadsCount: StateFlow<Int> = pendingUploadDao.observePendingCount()
+    val pendingUploadsCount: StateFlow<Int> = combine(
+        pendingUploadDao.observePendingCount(),
+        sessionUploader.pendingRunLogCount
+    ) { runs, logs -> runs + logs }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val z2CapBpm: StateFlow<Int> = wearConfigFlow
@@ -178,6 +184,8 @@ class WearViewModel @Inject constructor(
     private val locationManager by lazy { context.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager }
     private var gpsCallback: LocationCallback? = null
     private var hardwareGpsListener: android.location.LocationListener? = null
+    private var probeHighAccuracy: Boolean = false
+    private var probeTimeoutJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -186,21 +194,25 @@ class WearViewModel @Inject constructor(
     }
 
     @SuppressLint("MissingPermission")
-    fun startPreRunGpsProbe() {
+    fun startPreRunGpsProbe(highAccuracyHardware: Boolean = false) {
         val hasPerm = WearPermissionProvider.hasAnyLocation(context)
         if (!hasPerm) {
             val next = PreRunGpsStatus(hasPermission = false)
             if (_gpsStatus.value != next) _gpsStatus.value = next
             return
         }
-        if (gpsCallback != null) return
+        if (gpsCallback != null) {
+            if (highAccuracyHardware == probeHighAccuracy) return
+            stopPreRunGpsProbe()
+        }
+        probeHighAccuracy = highAccuracyHardware
 
         val searching = _gpsStatus.value.copy(isSearching = true, hasPermission = true)
         if (_gpsStatus.value != searching) _gpsStatus.value = searching
 
-        fun publishAccuracy(rawAcc: Float) {
+        fun publishAccuracy(rawAcc: Float, isGpsProvider: Boolean) {
             val quantizedAcc = rawAcc.roundToInt().toFloat()
-            val locked = quantizedAcc <= 50f
+            val locked = quantizedAcc <= 50f || (isGpsProvider && quantizedAcc <= 250f)
             val next = PreRunGpsStatus(
                 isLocked = locked,
                 accuracyMeters = quantizedAcc,
@@ -210,31 +222,47 @@ class WearViewModel @Inject constructor(
             if (_gpsStatus.value != next) {
                 _gpsStatus.value = next
             }
+            if (locked && !highAccuracyHardware) {
+                probeTimeoutJob?.cancel()
+                probeTimeoutJob = viewModelScope.launch {
+                    delay(8_000L)
+                    stopPreRunGpsProbe()
+                }
+            }
         }
 
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 val loc = result.lastLocation ?: return
                 val acc = if (loc.hasAccuracy() && loc.accuracy > 0f) loc.accuracy else 25f
-                publishAccuracy(acc)
+                publishAccuracy(acc, isGpsProvider = loc.provider == android.location.LocationManager.GPS_PROVIDER)
             }
         }
         gpsCallback = callback
-        val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2_500L)
-            .setMinUpdateIntervalMillis(1_500L)
-            .setMinUpdateDistanceMeters(0f)
-            .setMaxUpdateDelayMillis(2_000L)
-            .setGranularity(Granularity.GRANULARITY_PERMISSION_LEVEL)
-            .setWaitForAccurateLocation(false)
-            .build()
+        val req = if (highAccuracyHardware) {
+            LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2_500L)
+                .setMinUpdateIntervalMillis(1_500L)
+                .setMinUpdateDistanceMeters(0f)
+                .setMaxUpdateDelayMillis(2_000L)
+                .setGranularity(Granularity.GRANULARITY_PERMISSION_LEVEL)
+                .setWaitForAccurateLocation(false)
+                .build()
+        } else {
+            LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 5_000L)
+                .setMinUpdateIntervalMillis(3_000L)
+                .setMinUpdateDistanceMeters(0f)
+                .setMaxUpdateDelayMillis(5_000L)
+                .setGranularity(Granularity.GRANULARITY_PERMISSION_LEVEL)
+                .build()
+        }
         runCatching {
             fusedLocationClient.requestLocationUpdates(req, callback, Looper.getMainLooper())
         }
 
-        if (WearPermissionProvider.hasFineLocation(context)) {
+        if (highAccuracyHardware && WearPermissionProvider.hasFineLocation(context)) {
             val hwListener = android.location.LocationListener { loc ->
                 val acc = if (loc.hasAccuracy() && loc.accuracy > 0f) loc.accuracy else 25f
-                publishAccuracy(acc)
+                publishAccuracy(acc, isGpsProvider = true)
             }
             hardwareGpsListener = hwListener
             runCatching {
@@ -249,9 +277,17 @@ class WearViewModel @Inject constructor(
                 }
             }
         }
+
+        probeTimeoutJob?.cancel()
+        probeTimeoutJob = viewModelScope.launch {
+            delay(if (highAccuracyHardware) 60_000L else 30_000L)
+            stopPreRunGpsProbe()
+        }
     }
 
     fun stopPreRunGpsProbe() {
+        probeTimeoutJob?.cancel()
+        probeTimeoutJob = null
         gpsCallback?.let { cb ->
             runCatching { fusedLocationClient.removeLocationUpdates(cb) }
         }
@@ -260,7 +296,9 @@ class WearViewModel @Inject constructor(
             runCatching { locationManager.removeUpdates(listener) }
         }
         hardwareGpsListener = null
-        _gpsStatus.value = _gpsStatus.value.copy(isSearching = false)
+        probeHighAccuracy = false
+        val stopped = _gpsStatus.value.copy(isSearching = false)
+        if (_gpsStatus.value != stopped) _gpsStatus.value = stopped
     }
 
     private fun updateWearConfig(transform: (WearConfigEntity) -> WearConfigEntity) {
@@ -368,7 +406,7 @@ class WearViewModel @Inject constructor(
 
     fun retryUploads() {
         viewModelScope.launch {
-            sessionUploader.retryPendingUploads()
+            sessionUploader.retryPendingUploads(isRunActive = activeRunState.value.isActive)
         }
     }
 

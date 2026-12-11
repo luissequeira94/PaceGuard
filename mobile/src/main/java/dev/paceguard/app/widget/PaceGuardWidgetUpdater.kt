@@ -28,7 +28,9 @@ import dev.paceguard.app.ui.theme.PaceGuardPalette
 import dev.paceguard.shared.model.WorkoutPlan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -46,10 +48,13 @@ interface PaceGuardWidgetEntryPoint {
 object PaceGuardWidgetUpdater {
 
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var refreshDebounceJob: Job? = null
 
     fun requestRefreshAsync(context: Context) {
         val appContext = context.applicationContext
-        bgScope.launch {
+        refreshDebounceJob?.cancel()
+        refreshDebounceJob = bgScope.launch {
+            delay(300L)
             runCatching { updateAllWidgets(appContext) }
         }
     }
@@ -610,7 +615,7 @@ object PaceGuardWidgetUpdater {
         forceSync: Boolean
     ): HealthConnectStatsSnapshot? {
         val cached = entry.prefsRepo().getHcStatsSnapshot()
-        val staleMs = 15 * 60 * 1000L
+        val staleMs = 30 * 60 * 1000L
         val isStale = cached == null || (System.currentTimeMillis() - cached.syncedAtEpochMs) > staleMs
         return if (forceSync || isStale) {
             runCatching { entry.healthConnectManager().syncDailyHealthStats() }.getOrNull() ?: cached

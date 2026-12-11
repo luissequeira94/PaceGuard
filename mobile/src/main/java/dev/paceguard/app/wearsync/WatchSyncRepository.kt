@@ -53,6 +53,7 @@ class WatchSyncRepository @Inject constructor(
         if (firstNode != null) {
             runCatching {
                 messageClient.sendMessage(firstNode.id, DataLayerPaths.PATH_PING, byteArrayOf()).await()
+                messageClient.sendMessage(firstNode.id, DataLayerPaths.PATH_REQUEST_LOG_SYNC, byteArrayOf()).await()
             }
         }
 
@@ -121,6 +122,7 @@ class WatchSyncRepository @Inject constructor(
         val isConnected = nodes.isNotEmpty()
         if (isConnected) {
             prefsRepo.setLastWatchSyncMs(now)
+            requestWatchLogSync()
         }
         val updated = WatchSyncStatus(
             isConnected = isConnected,
@@ -130,6 +132,19 @@ class WatchSyncRepository @Inject constructor(
         )
         _status.value = updated
         updated
+    }
+
+    suspend fun requestWatchLogSync(): Boolean {
+        val nodes = runCatching { nodeClient.connectedNodes.await() }.getOrDefault(emptyList())
+        if (nodes.isEmpty()) return false
+        var sent = false
+        nodes.forEach { n ->
+            runCatching {
+                messageClient.sendMessage(n.id, DataLayerPaths.PATH_REQUEST_LOG_SYNC, byteArrayOf()).await()
+                sent = true
+            }
+        }
+        return sent
     }
 
     private fun computeBadge(connected: Boolean, lastSyncedEpochMs: Long): String {

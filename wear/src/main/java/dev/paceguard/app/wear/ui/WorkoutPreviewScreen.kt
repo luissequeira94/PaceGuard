@@ -60,7 +60,7 @@ fun WorkoutPreviewScreen(
     val distanceUnit by viewModel.distanceUnit.collectAsStateWithLifecycle()
 
     DisposableEffect(Unit) {
-        viewModel.startPreRunGpsProbe()
+        viewModel.startPreRunGpsProbe(highAccuracyHardware = true)
         onDispose { viewModel.stopPreRunGpsProbe() }
     }
 

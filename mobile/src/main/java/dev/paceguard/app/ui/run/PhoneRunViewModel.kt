@@ -28,6 +28,8 @@ import dev.paceguard.shared.engine.WorkoutFlattener
 import dev.paceguard.shared.model.AthleteProfile
 import dev.paceguard.shared.model.StarterWorkouts
 import dev.paceguard.shared.model.WorkoutPlan
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +38,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 data class PhonePreRunGpsStatus(
     val isLocked: Boolean = false,
@@ -70,6 +73,7 @@ class PhoneRunViewModel @Inject constructor(
     private val locationManager by lazy { context.getSystemService(Context.LOCATION_SERVICE) as LocationManager }
     private var gpsCallback: LocationCallback? = null
     private var hardwareGpsListener: LocationListener? = null
+    private var probeTimeoutJob: Job? = null
 
     fun hasFineLocation(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -97,30 +101,41 @@ class PhoneRunViewModel @Inject constructor(
     fun startPreRunGpsProbe() {
         val hasPerm = hasAnyLocation()
         if (!hasPerm) {
-            _gpsStatus.value = PhonePreRunGpsStatus(hasPermission = false)
+            val next = PhonePreRunGpsStatus(hasPermission = false)
+            if (_gpsStatus.value != next) _gpsStatus.value = next
             return
         }
         if (gpsCallback != null) return
 
-        _gpsStatus.value = _gpsStatus.value.copy(isSearching = true, hasPermission = true)
+        val searching = _gpsStatus.value.copy(isSearching = true, hasPermission = true)
+        if (_gpsStatus.value != searching) _gpsStatus.value = searching
+
+        fun publishAccuracy(rawAcc: Float) {
+            val quantizedAcc = rawAcc.roundToInt().toFloat()
+            val locked = quantizedAcc <= 50f
+            val next = PhonePreRunGpsStatus(
+                isLocked = locked,
+                accuracyMeters = quantizedAcc,
+                isSearching = !locked,
+                hasPermission = true
+            )
+            if (_gpsStatus.value != next) {
+                _gpsStatus.value = next
+            }
+        }
+
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 val loc = result.lastLocation ?: return
                 val acc = if (loc.hasAccuracy() && loc.accuracy > 0f) loc.accuracy else 25f
-                val locked = acc <= 50f
-                _gpsStatus.value = PhonePreRunGpsStatus(
-                    isLocked = locked,
-                    accuracyMeters = acc,
-                    isSearching = !locked,
-                    hasPermission = true
-                )
+                publishAccuracy(acc)
             }
         }
         gpsCallback = callback
-        val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1_500L)
-            .setMinUpdateIntervalMillis(1_000L)
+        val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2_500L)
+            .setMinUpdateIntervalMillis(1_500L)
             .setMinUpdateDistanceMeters(0f)
-            .setMaxUpdateDelayMillis(1_000L)
+            .setMaxUpdateDelayMillis(2_000L)
             .setGranularity(Granularity.GRANULARITY_PERMISSION_LEVEL)
             .setWaitForAccurateLocation(false)
             .build()
@@ -131,20 +146,14 @@ class PhoneRunViewModel @Inject constructor(
         if (hasFineLocation()) {
             val hwListener = LocationListener { loc ->
                 val acc = if (loc.hasAccuracy() && loc.accuracy > 0f) loc.accuracy else 25f
-                val locked = acc <= 50f
-                _gpsStatus.value = PhonePreRunGpsStatus(
-                    isLocked = locked,
-                    accuracyMeters = acc,
-                    isSearching = !locked,
-                    hasPermission = true
-                )
+                publishAccuracy(acc)
             }
             hardwareGpsListener = hwListener
             runCatching {
                 if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                     locationManager.requestLocationUpdates(
                         LocationManager.GPS_PROVIDER,
-                        1_500L,
+                        2_500L,
                         0f,
                         hwListener,
                         Looper.getMainLooper()
@@ -152,9 +161,17 @@ class PhoneRunViewModel @Inject constructor(
                 }
             }
         }
+
+        probeTimeoutJob?.cancel()
+        probeTimeoutJob = viewModelScope.launch {
+            delay(60_000L)
+            stopPreRunGpsProbe()
+        }
     }
 
     fun stopPreRunGpsProbe() {
+        probeTimeoutJob?.cancel()
+        probeTimeoutJob = null
         gpsCallback?.let { cb ->
             runCatching { fusedLocationClient.removeLocationUpdates(cb) }
         }
@@ -163,7 +180,8 @@ class PhoneRunViewModel @Inject constructor(
             runCatching { locationManager.removeUpdates(listener) }
         }
         hardwareGpsListener = null
-        _gpsStatus.value = _gpsStatus.value.copy(isSearching = false)
+        val stopped = _gpsStatus.value.copy(isSearching = false)
+        if (_gpsStatus.value != stopped) _gpsStatus.value = stopped
     }
 
     fun startWorkout(workoutId: String?) {

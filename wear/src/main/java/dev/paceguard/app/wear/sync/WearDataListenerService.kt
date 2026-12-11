@@ -12,6 +12,7 @@ import dev.paceguard.app.wear.data.SyncedWorkoutDao
 import dev.paceguard.app.wear.data.SyncedWorkoutEntity
 import dev.paceguard.app.wear.data.WearConfigDao
 import dev.paceguard.app.wear.data.WearConfigEntity
+import dev.paceguard.app.wear.service.ActiveRunStateHolder
 import dev.paceguard.shared.engine.HeartRateZoneCalculator
 import dev.paceguard.shared.model.AlertRules
 import dev.paceguard.shared.model.AthleteProfile
@@ -34,6 +35,8 @@ class WearDataListenerService : WearableListenerService() {
     @Inject lateinit var syncedWorkoutDao: SyncedWorkoutDao
     @Inject lateinit var wearConfigDao: WearConfigDao
     @Inject lateinit var pendingUploadDao: PendingUploadDao
+    @Inject lateinit var sessionUploader: WearSessionUploader
+    @Inject lateinit var activeRunStateHolder: ActiveRunStateHolder
     @Inject lateinit var json: Json
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -48,12 +51,24 @@ class WearDataListenerService : WearableListenerService() {
                             .sendMessage(messageEvent.sourceNodeId, DataLayerPaths.PATH_PONG, byteArrayOf())
                             .await()
                     }
+                    sessionUploader.uploadPendingRunLogs(isRunActive = activeRunStateHolder.state.value.isActive)
                 }
             }
             path.startsWith(DataLayerPaths.PATH_SESSION_ACK_PREFIX) -> {
                 val sessionId = path.removePrefix(DataLayerPaths.PATH_SESSION_ACK_PREFIX)
                 scope.launch {
                     pendingUploadDao.markUploaded(sessionId)
+                }
+            }
+            path.startsWith(DataLayerPaths.PATH_RUN_LOG_ACK_PREFIX) -> {
+                val sessionId = path.removePrefix(DataLayerPaths.PATH_RUN_LOG_ACK_PREFIX)
+                scope.launch {
+                    sessionUploader.onRunLogAcked(sessionId)
+                }
+            }
+            path == DataLayerPaths.PATH_REQUEST_LOG_SYNC -> {
+                scope.launch {
+                    sessionUploader.retryPendingUploads(isRunActive = activeRunStateHolder.state.value.isActive)
                 }
             }
         }
@@ -86,6 +101,7 @@ class WearDataListenerService : WearableListenerService() {
                     handleWorkoutsSync(raw)
                     sendSyncAck(nodeId)
                 }
+                sessionUploader.uploadPendingRunLogs(isRunActive = activeRunStateHolder.state.value.isActive)
             }
         }
     }

@@ -3,6 +3,7 @@ package dev.paceguard.app
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import androidx.work.ExistingPeriodicWorkPolicy
 import dagger.hilt.android.HiltAndroidApp
 import dev.paceguard.app.data.prefs.AthletePreferencesRepository
 import dev.paceguard.app.health.HealthConnectSyncWorker
@@ -37,7 +38,8 @@ class PaceGuardMobileApp : Application(), Configuration.Provider {
             if (config != null && config.enabled && config.apiKey.isNotBlank()) {
                 IntervalsIcuSyncWorker.schedulePeriodic(
                     this@PaceGuardMobileApp,
-                    config.syncIntervalHours.toLong()
+                    config.syncIntervalHours.toLong(),
+                    policy = ExistingPeriodicWorkPolicy.KEEP
                 )
             }
         }
