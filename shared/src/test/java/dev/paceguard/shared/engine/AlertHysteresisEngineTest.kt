@@ -90,4 +90,49 @@ class AlertHysteresisEngineTest {
         val winner3 = engine.evaluate(14_000L, testBlock, zones, currentHrBpm = 160, smoothedPaceSecPerKm = 330, cadenceSpm = 140, fallbackCadenceFloorSpm = 150)
         assertEquals(AlertType.CADENCE_LOW, winner3?.type)
     }
+
+    @Test
+    fun `ignores implausible low cadence below 90 spm from dropped steps while firing for real low cadence`() {
+        val engine = AlertHysteresisEngine(AlertRules(breachDurationSec = 12, cooldownSec = 45))
+
+        // Dropped step-detector reading (42 spm) must never fire CADENCE_LOW even after 20s
+        for (sec in 0..20) {
+            val sig = engine.evaluate(
+                sec * 1_000L,
+                testBlock,
+                zones,
+                currentHrBpm = 140,
+                smoothedPaceSecPerKm = 390,
+                cadenceSpm = 42,
+                fallbackCadenceFloorSpm = 150
+            )
+            assertNull("Expected null for implausible 42 spm at sec=$sec", sig)
+        }
+
+        // Real low running cadence (138 spm < 150 spm) must fire after 12s continuous breach
+        for (sec in 21..32) {
+            assertNull(
+                engine.evaluate(
+                    sec * 1_000L,
+                    testBlock,
+                    zones,
+                    currentHrBpm = 140,
+                    smoothedPaceSecPerKm = 390,
+                    cadenceSpm = 138,
+                    fallbackCadenceFloorSpm = 150
+                )
+            )
+        }
+        val fired = engine.evaluate(
+            33_000L,
+            testBlock,
+            zones,
+            currentHrBpm = 140,
+            smoothedPaceSecPerKm = 390,
+            cadenceSpm = 138,
+            fallbackCadenceFloorSpm = 150
+        )
+        assertNotNull(fired)
+        assertEquals(AlertType.CADENCE_LOW, fired!!.type)
+    }
 }

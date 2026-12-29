@@ -131,6 +131,7 @@ class PhoneRunService : Service(), SensorEventListener {
     @Volatile private var lastValidGpsFixElapsedMs: Long = 0L
     @Volatile private var lastGpsAccuracyMeters: Float? = null
     @Volatile private var lastFedFixElapsedMs: Long = 0L
+    @Volatile private var lastFedProviderGroup: String? = null
 
     private var sessionId: String = ""
     private var sessionStartMs: Long = 0L
@@ -211,8 +212,14 @@ class PhoneRunService : Service(), SensorEventListener {
         }
         lastFedFixElapsedMs = fixElapsedMs
 
+        val providerGroup = if (fromHardwareGps) "HW_GPS" else "FUSED"
+        if (lastFedProviderGroup != null && lastFedProviderGroup != providerGroup) {
+            gpsSmoother.clearAnchor()
+        }
+        lastFedProviderGroup = providerGroup
+
         val prevAccepted = gpsSmoother.currentSnapshot().acceptedFixes
-        val dopplerSpeed = if (loc.hasSpeed() && loc.speed > 0.25f) loc.speed else null
+        val dopplerSpeed = if (loc.hasSpeed() && loc.speed >= 0f) loc.speed else null
         val snap = gpsSmoother.onFix(
             GpsFix(
                 lat = loc.latitude,
@@ -257,10 +264,12 @@ class PhoneRunService : Service(), SensorEventListener {
                 val snap = sm.tick(now, gpsSmoother.currentSnapshot(SystemClock.elapsedRealtime()).cumulativeDistanceMeters, null, null).snapshot
                 if (snap.isPaused) {
                     isRunPaused = false
+                    lastFedProviderGroup = null
                     gpsSmoother.clearAnchor()
                     sm.resume(now)
                 } else {
                     isRunPaused = true
+                    lastFedProviderGroup = null
                     gpsSmoother.clearAnchor()
                     sm.pause(now)
                 }
@@ -335,6 +344,7 @@ class PhoneRunService : Service(), SensorEventListener {
             lastValidGpsFixElapsedMs = 0L
             lastGpsAccuracyMeters = null
             lastFedFixElapsedMs = 0L
+            lastFedProviderGroup = null
             lastNotificationElapsedMs = 0L
             lastNotifiedPaused = null
             lastNotifiedBlockLabel = null
@@ -403,6 +413,9 @@ class PhoneRunService : Service(), SensorEventListener {
             sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)?.let { stepSensor ->
                 sensorManager.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_NORMAL, 1_500_000)
             }
+            sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)?.let { stepCounterSensor ->
+                sensorManager.registerListener(this, stepCounterSensor, SensorManager.SENSOR_DELAY_NORMAL, 0)
+            }
         }
     }
 
@@ -426,7 +439,7 @@ class PhoneRunService : Service(), SensorEventListener {
 
                 if (!snap.isPaused) {
                     speedHistory += SpeedSample(now, paceSnap.smoothedSpeedMps)
-                    if (cadence > 0) {
+                    if (cadence >= AlertHysteresisEngine.MIN_PLAUSIBLE_RUNNING_CADENCE_SPM) {
                         cadenceHistory += CadenceSample(now, cadence)
                     }
                 }
@@ -703,13 +716,19 @@ class PhoneRunService : Service(), SensorEventListener {
     }
 
     override fun onSensorChanged(event: SensorEvent) {
-        if (event.sensor.type == Sensor.TYPE_STEP_DETECTOR) {
-            val stepMs = if (event.timestamp > 0L) {
-                event.timestamp / 1_000_000L
-            } else {
-                SystemClock.elapsedRealtime()
+        val stepMs = if (event.timestamp > 0L) {
+            event.timestamp / 1_000_000L
+        } else {
+            SystemClock.elapsedRealtime()
+        }
+        when (event.sensor.type) {
+            Sensor.TYPE_STEP_COUNTER -> {
+                val totalSteps = event.values.firstOrNull()?.toLong() ?: return
+                cadenceEstimator.onCumulativeStepCount(stepMs, totalSteps)
             }
-            cadenceEstimator.onStep(stepMs)
+            Sensor.TYPE_STEP_DETECTOR -> {
+                cadenceEstimator.onStep(stepMs)
+            }
         }
     }
 

@@ -222,4 +222,47 @@ class GpsPaceSmootherTest {
         assertNotNull(snap.smoothedPaceSecPerKm)
         assertTrue(snap.smoothedPaceSecPerKm!! in 480..580)
     }
+
+    @Test
+    fun `suppresses indoor stationary drift with low nonzero doppler speed`() {
+        val smoother = GpsPaceSmoother(maxAccuracyMeters = 250f, maxPlausibleSpeedMps = 12.0)
+        // Replay indoor tail pattern from document-62439ba63a526a08.txt (acc 13..20m, spd 0.05..0.44 m/s)
+        val anchor = GpsFix(37.03511, -7.83243, accuracyMeters = 13.3f, timestampMs = 1_000L, speedMps = 0.05f)
+        smoother.onFix(anchor)
+
+        val indoorFixes = listOf(
+            GpsFix(37.03506, -7.83249, accuracyMeters = 17.1f, timestampMs = 2_000L, speedMps = 0.44f), // ~7.7m wander
+            GpsFix(37.03507, -7.83248, accuracyMeters = 15.2f, timestampMs = 3_000L, speedMps = 0.17f), // ~6.3m wander
+            GpsFix(37.03509, -7.83245, accuracyMeters = 14.0f, timestampMs = 4_000L, speedMps = 0.12f), // ~2.8m wander
+            GpsFix(37.03505, -7.83250, accuracyMeters = 19.0f, timestampMs = 5_000L, speedMps = 0.30f)  // ~9.1m wander
+        )
+        var lastSnap = smoother.currentSnapshot(1_000L)
+        for (fix in indoorFixes) {
+            lastSnap = smoother.onFix(fix)
+            assertEquals("STATIONARY_DRIFT", lastSnap.lastDecision)
+        }
+        assertEquals(0.0, lastSnap.cumulativeDistanceMeters, 0.001)
+        assertNull(lastSnap.smoothedPaceSecPerKm)
+    }
+
+    @Test
+    fun `suppresses sub-3m stationary jitter without doppler while accepting genuine slow walk displacement`() {
+        val smoother = GpsPaceSmoother(maxAccuracyMeters = 65f, maxPlausibleSpeedMps = 9.0)
+        // Anchor pinned at baseLat
+        smoother.onFix(GpsFix(baseLat, baseLon, accuracyMeters = 8f, timestampMs = 0L, speedMps = null))
+
+        // Tiny < 3m jitter within 5s window at < 0.5 m/s -> suppressed, anchor stays pinned
+        val jitter1 = smoother.onFix(GpsFix(baseLat + 0.000008, baseLon, accuracyMeters = 8f, timestampMs = 2_000L, speedMps = 0.0f))
+        assertEquals("STATIONARY_DRIFT", jitter1.lastDecision)
+        assertEquals(0.0, jitter1.cumulativeDistanceMeters, 0.001)
+
+        val jitter2 = smoother.onFix(GpsFix(baseLat + 0.000015, baseLon, accuracyMeters = 8f, timestampMs = 4_000L, speedMps = null))
+        assertEquals("STATIONARY_DRIFT", jitter2.lastDecision)
+        assertEquals(0.0, jitter2.cumulativeDistanceMeters, 0.001)
+
+        // Genuine displacement > 3m from pinned anchor -> accepted with full distance (~5.5m)
+        val walk = smoother.onFix(GpsFix(baseLat + 0.000050, baseLon, accuracyMeters = 8f, timestampMs = 6_000L, speedMps = null))
+        assertEquals("ACCEPTED", walk.lastDecision)
+        assertTrue(walk.cumulativeDistanceMeters in 5.0..6.0)
+    }
 }

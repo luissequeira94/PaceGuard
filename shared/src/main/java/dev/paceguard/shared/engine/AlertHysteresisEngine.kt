@@ -21,6 +21,10 @@ data class AlertSignal(
 class AlertHysteresisEngine(
     private var rules: AlertRules = AlertRules()
 ) {
+    companion object {
+        const val MIN_PLAUSIBLE_RUNNING_CADENCE_SPM = 90
+    }
+
     private val breachStartMs = mutableMapOf<AlertType, Long?>()
     private val lastFiredMs = mutableMapOf<AlertType, Long>()
 
@@ -75,7 +79,8 @@ class AlertHysteresisEngine(
             smoothedPaceSecPerKm > block.paceWindow.maxSecPerKm
 
         val cadenceFloor = block.cadenceFloorSpm ?: fallbackCadenceFloorSpm
-        val cadenceLow = cadenceFloor != null && cadenceSpm != null && cadenceSpm in 1 until cadenceFloor
+        val cadenceLow = cadenceFloor != null && cadenceSpm != null &&
+            cadenceSpm in MIN_PLAUSIBLE_RUNNING_CADENCE_SPM until cadenceFloor
 
         val candidates = mutableListOf<AlertSignal>()
 

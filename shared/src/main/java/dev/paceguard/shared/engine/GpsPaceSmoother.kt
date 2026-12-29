@@ -120,6 +120,28 @@ class GpsPaceSmoother(
             return currentSnapshot()
         }
 
+        val explicitStationaryDoppler = fix.speedMps != null &&
+            fix.speedMps > 0f &&
+            fix.speedMps < minMovingSpeedMps
+        val driftCapMeters = fix.accuracyMeters.toDouble().coerceIn(4.0, 15.0)
+        if (explicitStationaryDoppler && segmentDist <= driftCapMeters) {
+            lastDecision = "STATIONARY_DRIFT"
+            recordDoppler(fix)
+            evictExpired(fix.timestampMs)
+            return currentSnapshot()
+        }
+
+        val lowSpeedNoiseJitter = segmentSpeedMps < minMovingSpeedMps &&
+            (fix.speedMps == null || fix.speedMps < minMovingSpeedMps) &&
+            segmentDist < 3.0 &&
+            deltaMs <= 5_000L
+        if (lowSpeedNoiseJitter) {
+            lastDecision = "STATIONARY_DRIFT"
+            recordDoppler(fix)
+            evictExpired(fix.timestampMs)
+            return currentSnapshot()
+        }
+
         lastAcceptedFix = fix
         pendingReanchorFix = null
         consecutiveSpikeRejects = 0

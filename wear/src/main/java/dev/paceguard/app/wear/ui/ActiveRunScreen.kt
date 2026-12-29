@@ -50,6 +50,7 @@ import androidx.wear.compose.material3.Text
 import dev.paceguard.app.wear.service.ActiveRunUiState
 import dev.paceguard.app.wear.ui.theme.WearGuardColors
 import dev.paceguard.app.wear.ui.theme.WearGuardType
+import dev.paceguard.shared.engine.AlertHysteresisEngine
 import dev.paceguard.shared.engine.RunningAnalyticsMath
 import dev.paceguard.shared.model.DistanceUnit
 import kotlinx.coroutines.delay
@@ -197,7 +198,11 @@ private fun PrimaryCockpitPage(state: ActiveRunUiState) {
                             .background(WearGuardColors.HairlineBorder)
                     )
 
-                    val hrBase = if (state.currentZone in 1..5) "HR • Z${state.currentZone}" else "HR BPM"
+                    val hrBase = when {
+                        state.isHrStuck -> "HR • STUCK"
+                        state.currentZone in 1..5 -> "HR • Z${state.currentZone}"
+                        else -> "HR BPM"
+                    }
                     val hrLabel = if (hrEval.indicator.isNotEmpty()) "$hrBase ${hrEval.indicator}" else hrBase
                     GridMetricCell(
                         modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -283,7 +288,7 @@ private fun PrimaryCockpitPage(state: ActiveRunUiState) {
                         }
                         else -> {
                             val cadenceLow = state.targetCadenceFloorSpm != null &&
-                                state.liveCadenceSpm in 1 until state.targetCadenceFloorSpm
+                                state.liveCadenceSpm in AlertHysteresisEngine.MIN_PLAUSIBLE_RUNNING_CADENCE_SPM until state.targetCadenceFloorSpm
                             leftLabel = "CADENCE"
                             leftValue = if (state.liveCadenceSpm > 0) "${state.liveCadenceSpm}" else "--"
                             leftColor = when {
@@ -527,6 +532,15 @@ private fun evaluatePaceStatus(state: ActiveRunUiState): MetricEval {
 }
 
 private fun evaluateHrStatus(state: ActiveRunUiState): MetricEval {
+    if (state.isHrStuck) {
+        return MetricEval(
+            color = WearGuardColors.Zone3,
+            bgAlpha = 0.16f,
+            indicator = "!",
+            isOffPlan = false,
+            severity = 1
+        )
+    }
     val hr = state.liveHrBpm
     val cap = state.targetHrCeilingBpm
     if (cap != null && hr != null) {
@@ -576,7 +590,7 @@ private fun resolvePlanRingColor(
     if (state.isPaused) return WearGuardColors.TextMuted
 
     val cadenceLow = state.targetCadenceFloorSpm != null &&
-        state.liveCadenceSpm in 1 until state.targetCadenceFloorSpm
+        state.liveCadenceSpm in AlertHysteresisEngine.MIN_PLAUSIBLE_RUNNING_CADENCE_SPM until state.targetCadenceFloorSpm
 
     return when {
         hrEval.severity == 3 -> WearGuardColors.Zone5
@@ -609,7 +623,8 @@ private fun TelemetryDetailPage(state: ActiveRunUiState) {
     }
     val cadenceText = if (state.liveCadenceSpm > 0) "${state.liveCadenceSpm} SPM" else "-- SPM"
     val cadenceColor = if (
-        state.targetCadenceFloorSpm != null && state.liveCadenceSpm in 1 until state.targetCadenceFloorSpm
+        state.targetCadenceFloorSpm != null &&
+        state.liveCadenceSpm in AlertHysteresisEngine.MIN_PLAUSIBLE_RUNNING_CADENCE_SPM until state.targetCadenceFloorSpm
     ) {
         WearGuardColors.Zone3
     } else {

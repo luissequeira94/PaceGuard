@@ -23,6 +23,7 @@ data class ActiveRunUiState(
     val blockProgressFraction: Float = 1f,
     val livePaceSecPerKm: Int? = null,
     val liveHrBpm: Int? = null,
+    val isHrStuck: Boolean = false,
     val currentZone: Int = 0,
     val avgHrBpm: Int? = null,
     val liveCadenceSpm: Int = 0,

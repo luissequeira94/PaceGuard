@@ -25,6 +25,13 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.pm.PackageInfoCompat
+import androidx.health.services.client.HealthServices
+import androidx.health.services.client.MeasureCallback
+import androidx.health.services.client.MeasureClient
+import androidx.health.services.client.data.Availability
+import androidx.health.services.client.data.DataPointContainer
+import androidx.health.services.client.data.DataType
+import androidx.health.services.client.data.DeltaDataType
 import androidx.wear.ongoing.OngoingActivity
 import androidx.wear.ongoing.Status
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -122,6 +129,7 @@ class PaceGuardRunService : Service(), SensorEventListener {
     private lateinit var fusedLocationClient: FusedLocationProviderClient
     private lateinit var locationManager: LocationManager
     private lateinit var sensorManager: SensorManager
+    private lateinit var measureClient: MeasureClient
     private var wakeLock: PowerManager.WakeLock? = null
 
     private val gpsSmoother = GpsPaceSmoother(maxAccuracyMeters = 250f, maxPlausibleSpeedMps = 12.0)
@@ -136,13 +144,31 @@ class PaceGuardRunService : Service(), SensorEventListener {
     @Volatile private var lastValidGpsFixElapsedMs: Long = 0L
     @Volatile private var lastGpsAccuracyMeters: Float? = null
     @Volatile private var lastFedFixElapsedMs: Long = 0L
+    @Volatile private var lastFedProviderGroup: String? = null
+    @Volatile private var stationaryDriftLoggedCount: Int = 0
     @Volatile private var rawHwFixes: Int = 0
     @Volatile private var rawGmsFixes: Int = 0
     @Volatile private var rawLmFusedFixes: Int = 0
     @Volatile private var loggedFixesCount: Int = 0
     @Volatile private var hrEventsCount: Int = 0
+    @Volatile private var measureHrEventsCount: Int = 0
+    @Volatile private var measureHrRegistered: Boolean = false
     @Volatile private var stepEventsCount: Int = 0
+    @Volatile private var stepCounterBaseline: Long? = null
+    @Volatile private var stepCounterDelta: Long = 0L
+    @Volatile private var stepCounterFirstLogged: Boolean = false
     @Volatile private var lastTickLoggedSec: Long = -5L
+
+    private val hrLock = Any()
+    private var sensorHrBpm: Int? = null
+    private var sensorHrLastElapsedMs: Long = 0L
+    private var sensorHrLastChangeElapsedMs: Long = 0L
+    private var sensorHrSameCount: Int = 0
+    private var measureHrBpm: Int? = null
+    private var measureHrLastElapsedMs: Long = 0L
+    private var measureHrLastChangeElapsedMs: Long = 0L
+    private var measureHrSameCount: Int = 0
+    private var wasHrStuckLogged: Boolean = false
 
     private var runMode: RunMode = RunMode.SIDECAR
     private var sessionId: String = ""
@@ -207,6 +233,125 @@ class PaceGuardRunService : Service(), SensorEventListener {
         override fun onLocationAvailability(availability: LocationAvailability) {
             runLogRecorder.log("LOC_AVAIL", "isLocationAvailable=${availability.isLocationAvailable}")
         }
+    }
+
+    private val hrMeasureCallback = object : MeasureCallback {
+        override fun onAvailabilityChanged(dataType: DeltaDataType<*, *>, availability: Availability) {
+            runLogRecorder.log("MEASURE_HR_AVAIL", "avail=$availability")
+        }
+
+        override fun onDataReceived(data: DataPointContainer) {
+            val points = data.getData(DataType.HEART_RATE_BPM)
+            val latest = points.lastOrNull() ?: return
+            val bpm = latest.value.roundToInt()
+            if (bpm in 30..240) {
+                measureHrEventsCount++
+                if (measureHrEventsCount == 1) {
+                    runLogRecorder.log("SENSOR_FIRST", "MEASURE_HR=$bpm bpm")
+                }
+                updateMeasureHr(bpm, SystemClock.elapsedRealtime())
+            }
+        }
+    }
+
+    private fun updateSensorHr(bpm: Int, elapsedMs: Long) {
+        synchronized(hrLock) {
+            if (sensorHrBpm == bpm) {
+                sensorHrSameCount++
+            } else {
+                sensorHrBpm = bpm
+                sensorHrSameCount = 1
+                sensorHrLastChangeElapsedMs = elapsedMs
+            }
+            sensorHrLastElapsedMs = elapsedMs
+        }
+    }
+
+    private fun updateMeasureHr(bpm: Int, elapsedMs: Long) {
+        synchronized(hrLock) {
+            if (measureHrBpm == bpm) {
+                measureHrSameCount++
+            } else {
+                measureHrBpm = bpm
+                measureHrSameCount = 1
+                measureHrLastChangeElapsedMs = elapsedMs
+            }
+            measureHrLastElapsedMs = elapsedMs
+        }
+    }
+
+    private fun resolveLiveHeartRate(
+        elapsedNow: Long,
+        isMoving: Boolean,
+        totalElapsedSec: Long
+    ): Triple<Int?, Boolean, Int?> {
+        val selectedSrc: String
+        val selectedBpm: Int?
+        val isStuck: Boolean
+        val sHr: Int?
+        val mHr: Int?
+        val sameSec: Long
+        var transitionToLog: String? = null
+
+        synchronized(hrLock) {
+            sHr = sensorHrBpm
+            mHr = measureHrBpm
+            val sensorFresh = sensorHrBpm != null && (elapsedNow - sensorHrLastElapsedMs) <= 15_000L
+            val measureFresh = measureHrBpm != null && (elapsedNow - measureHrLastElapsedMs) <= 15_000L
+            val sensorStuck = sensorFresh && sensorHrSameCount >= 25 &&
+                (elapsedNow - sensorHrLastChangeElapsedMs) >= 25_000L &&
+                (isMoving || totalElapsedSec >= 30L)
+            val measureStuck = measureFresh && measureHrSameCount >= 25 &&
+                (elapsedNow - measureHrLastChangeElapsedMs) >= 25_000L &&
+                (isMoving || totalElapsedSec >= 30L)
+
+            when {
+                measureFresh && !measureStuck -> {
+                    selectedSrc = "MEASURE_HR"
+                    selectedBpm = measureHrBpm
+                    isStuck = false
+                    sameSec = (elapsedNow - measureHrLastChangeElapsedMs) / 1_000L
+                }
+                sensorFresh && !sensorStuck -> {
+                    selectedSrc = "SENSOR_HR"
+                    selectedBpm = sensorHrBpm
+                    isStuck = false
+                    sameSec = (elapsedNow - sensorHrLastChangeElapsedMs) / 1_000L
+                }
+                measureFresh -> {
+                    selectedSrc = "MEASURE_HR"
+                    selectedBpm = measureHrBpm
+                    isStuck = true
+                    sameSec = (elapsedNow - measureHrLastChangeElapsedMs) / 1_000L
+                }
+                sensorFresh -> {
+                    selectedSrc = "SENSOR_HR"
+                    selectedBpm = sensorHrBpm
+                    isStuck = true
+                    sameSec = (elapsedNow - sensorHrLastChangeElapsedMs) / 1_000L
+                }
+                else -> {
+                    selectedSrc = "NONE"
+                    selectedBpm = null
+                    isStuck = false
+                    sameSec = 0L
+                }
+            }
+
+            if (isStuck && !wasHrStuckLogged) {
+                wasHrStuckLogged = true
+                transitionToLog = "HR_STUCK|src=$selectedSrc bpm=$selectedBpm sensorHr=$sHr measureHr=$mHr sameSec=${sameSec}s"
+            } else if (!isStuck && wasHrStuckLogged && selectedBpm != null) {
+                wasHrStuckLogged = false
+                transitionToLog = "HR_RECOVERED|src=$selectedSrc bpm=$selectedBpm"
+            }
+        }
+
+        if (transitionToLog != null) {
+            val parts = transitionToLog!!.split("|", limit = 2)
+            runLogRecorder.log(parts[0], parts[1])
+        }
+        return Triple(selectedBpm, isStuck, mHr)
     }
 
     private fun handleLocationUpdate(loc: Location, sourceTag: String) {
@@ -277,8 +422,15 @@ class PaceGuardRunService : Service(), SensorEventListener {
         }
         lastFedFixElapsedMs = nowElapsedMs
 
+        val providerGroup = if (sourceTag == "HW_GPS") "HW_GPS" else "FUSED"
+        if (lastFedProviderGroup != null && lastFedProviderGroup != providerGroup) {
+            gpsSmoother.clearAnchor()
+            runLogRecorder.log("PROVIDER_SWITCH", "$lastFedProviderGroup -> $providerGroup (re-anchored)")
+        }
+        lastFedProviderGroup = providerGroup
+
         val prevAccepted = gpsSmoother.currentSnapshot().acceptedFixes
-        val dopplerSpeed = if (rawSpeed != null && rawSpeed > 0.25f) rawSpeed else null
+        val dopplerSpeed = if (rawSpeed != null && rawSpeed >= 0f) rawSpeed else null
         val snap = gpsSmoother.onFix(
             GpsFix(
                 lat = loc.latitude,
@@ -291,7 +443,8 @@ class PaceGuardRunService : Service(), SensorEventListener {
         val shouldLogFix = loggedFixesCount < 40 ||
             snap.lastDecision.startsWith("REJECT") ||
             snap.lastDecision == "REANCHORED" ||
-            snap.acceptedFixes % 5 == 0
+            (snap.lastDecision == "STATIONARY_DRIFT" && (++stationaryDriftLoggedCount % 10 == 1)) ||
+            (snap.lastDecision != "STATIONARY_DRIFT" && snap.acceptedFixes % 5 == 0)
         if (shouldLogFix) {
             loggedFixesCount++
             val coordStr = "${"%.5f".format(Locale.US, loc.latitude)},${"%.5f".format(Locale.US, loc.longitude)}"
@@ -318,6 +471,7 @@ class PaceGuardRunService : Service(), SensorEventListener {
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        measureClient = HealthServices.getClient(this).measureClient
         audioHapticEngine.initialize()
         createNotificationChannel()
     }
@@ -343,11 +497,13 @@ class PaceGuardRunService : Service(), SensorEventListener {
                 val snap = sm.tick(now, currentDistMeters, latestHrBpm, null).snapshot
                 if (snap.isPaused) {
                     isRunPaused = false
+                    lastFedProviderGroup = null
                     gpsSmoother.clearAnchor()
                     sm.resume(now)
                     runLogRecorder.log("STATE", "RESUME totalElapsed=${snap.totalActiveElapsedSec}s distM=${"%.1f".format(Locale.US, currentDistMeters)}")
                 } else {
                     isRunPaused = true
+                    lastFedProviderGroup = null
                     gpsSmoother.clearAnchor()
                     sm.pause(now)
                     runLogRecorder.log("STATE", "PAUSE totalElapsed=${snap.totalActiveElapsedSec}s distM=${"%.1f".format(Locale.US, currentDistMeters)}")
@@ -433,13 +589,31 @@ class PaceGuardRunService : Service(), SensorEventListener {
             lastValidGpsFixElapsedMs = 0L
             lastGpsAccuracyMeters = null
             lastFedFixElapsedMs = 0L
+            lastFedProviderGroup = null
+            stationaryDriftLoggedCount = 0
             rawHwFixes = 0
             rawGmsFixes = 0
             rawLmFusedFixes = 0
             loggedFixesCount = 0
             hrEventsCount = 0
+            measureHrEventsCount = 0
+            measureHrRegistered = false
             stepEventsCount = 0
+            stepCounterBaseline = null
+            stepCounterDelta = 0L
+            stepCounterFirstLogged = false
             lastTickLoggedSec = -5L
+            synchronized(hrLock) {
+                sensorHrBpm = null
+                sensorHrLastElapsedMs = 0L
+                sensorHrLastChangeElapsedMs = 0L
+                sensorHrSameCount = 0
+                measureHrBpm = null
+                measureHrLastElapsedMs = 0L
+                measureHrLastChangeElapsedMs = 0L
+                measureHrSameCount = 0
+                wasHrStuckLogged = false
+            }
 
             val logFile = runLogStore.createActiveLogFile(sessionId)
             activeLogFile = logFile
@@ -538,12 +712,30 @@ class PaceGuardRunService : Service(), SensorEventListener {
                 sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, 1_000_000)
             }
         } else null
-        val stepSensor = if (WearPermissionProvider.hasActivityRecognition(this)) {
+        var measureHrOk = false
+        if (WearPermissionProvider.hasHeartRate(this)) {
+            runCatching {
+                measureClient.registerMeasureCallback(DataType.HEART_RATE_BPM, hrMeasureCallback)
+                measureHrRegistered = true
+                measureHrOk = true
+            }.onFailure { e ->
+                runLogRecorder.log("SENSOR_REG", "MEASURE_HR ERR ${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+        val stepDetSensor = if (WearPermissionProvider.hasActivityRecognition(this)) {
             sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)?.also {
                 sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, 1_500_000)
             }
         } else null
-        runLogRecorder.log("SENSOR_REG", "hrSensor=${hrSensor != null} stepSensor=${stepSensor != null}")
+        val stepCntSensor = if (WearPermissionProvider.hasActivityRecognition(this)) {
+            sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)?.also {
+                sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, 0)
+            }
+        } else null
+        runLogRecorder.log(
+            "SENSOR_REG",
+            "hrSensor=${hrSensor != null} measureHr=$measureHrOk stepDet=${stepDetSensor != null} stepCnt=${stepCntSensor != null}"
+        )
     }
 
     private fun startTickerLoop() {
@@ -555,7 +747,10 @@ class PaceGuardRunService : Service(), SensorEventListener {
                 val sm = stateMachine ?: break
                 val paceSnap = gpsSmoother.currentSnapshot(elapsedNow)
                 val cadence = cadenceEstimator.currentCadenceSpm(elapsedNow)
-                val hr = latestHrBpm
+                val currentElapsedSec = stateMachine?.let { ((now - sessionStartMs) / 1000L).coerceAtLeast(0L) } ?: 0L
+                val isMovingNow = paceSnap.smoothedSpeedMps >= 0.5 || cadence >= AlertHysteresisEngine.MIN_PLAUSIBLE_RUNNING_CADENCE_SPM
+                val (hr, isHrStuck, currentMeasureHr) = resolveLiveHeartRate(elapsedNow, isMovingNow, currentElapsedSec)
+                latestHrBpm = hr
 
                 val tickResult = sm.tick(
                     nowMs = now,
@@ -571,11 +766,11 @@ class PaceGuardRunService : Service(), SensorEventListener {
                         hrSum += hr
                         hrCount++
                     }
+                    if (cadence >= AlertHysteresisEngine.MIN_PLAUSIBLE_RUNNING_CADENCE_SPM) {
+                        cadenceHistory += CadenceSample(now, cadence)
+                    }
                     if (runMode == RunMode.STANDALONE) {
                         speedHistory += SpeedSample(now, paceSnap.smoothedSpeedMps)
-                        if (cadence > 0) {
-                            cadenceHistory += CadenceSample(now, cadence)
-                        }
                     }
                 }
 
@@ -621,7 +816,7 @@ class PaceGuardRunService : Service(), SensorEventListener {
                     lastTickLoggedSec = snap.totalActiveElapsedSec
                     runLogRecorder.log(
                         "TICK",
-                        "elapsed=${snap.totalActiveElapsedSec}s blk=${block.label} distM=${"%.1f".format(Locale.US, paceSnap.cumulativeDistanceMeters)} pace=${paceSnap.smoothedPaceSecPerKm} spd=${"%.2f".format(Locale.US, paceSnap.smoothedSpeedMps)} hr=$hr avgHr=$avgHr cad=$cadence gpsLock=$isGpsLockedNow acc=${lastGpsAccuracyMeters?.let { "%.1f".format(Locale.US, it) }} rx(hw=$rawHwFixes,gms=$rawGmsFixes,lm=$rawLmFusedFixes) accFix=${paceSnap.acceptedFixes} rejFix=${paceSnap.rejectedFixes} sensors(hr=$hrEventsCount,step=$stepEventsCount)"
+                        "elapsed=${snap.totalActiveElapsedSec}s blk=${block.label} distM=${"%.1f".format(Locale.US, paceSnap.cumulativeDistanceMeters)} pace=${paceSnap.smoothedPaceSecPerKm} spd=${"%.2f".format(Locale.US, paceSnap.smoothedSpeedMps)} hr=$hr mHr=$currentMeasureHr hrStuck=$isHrStuck avgHr=$avgHr cad=$cadence gpsLock=$isGpsLockedNow acc=${lastGpsAccuracyMeters?.let { "%.1f".format(Locale.US, it) }} rx(hw=$rawHwFixes,gms=$rawGmsFixes,lm=$rawLmFusedFixes) accFix=${paceSnap.acceptedFixes} rejFix=${paceSnap.rejectedFixes} sensors(hr=$hrEventsCount,mHr=$measureHrEventsCount,stepDet=$stepEventsCount,stepCnt=$stepCounterDelta)"
                     )
                 }
 
@@ -642,6 +837,7 @@ class PaceGuardRunService : Service(), SensorEventListener {
                         blockProgressFraction = snap.blockProgressFraction,
                         livePaceSecPerKm = paceSnap.smoothedPaceSecPerKm,
                         liveHrBpm = hr,
+                        isHrStuck = isHrStuck,
                         currentZone = zone,
                         avgHrBpm = avgHr,
                         liveCadenceSpm = cadence,
@@ -692,11 +888,22 @@ class PaceGuardRunService : Service(), SensorEventListener {
         )
     }
 
+    private fun unregisterMeasureHr() {
+        if (measureHrRegistered) {
+            measureHrRegistered = false
+            runCatching {
+                measureClient.unregisterMeasureCallbackAsync(DataType.HEART_RATE_BPM, hrMeasureCallback)
+            }
+        }
+    }
+
     private fun finishAndPersistRun() {
         tickerJob?.cancel()
         runCatching { locationManager.removeUpdates(gpsLocationListener) }
         runCatching { locationManager.removeUpdates(lmFusedLocationListener) }
         runCatching { fusedLocationClient.removeLocationUpdates(locationCallback) }
+        runCatching { sensorManager.unregisterListener(this) }
+        unregisterMeasureHr()
         val sm = stateMachine
         val endMs = System.currentTimeMillis()
         val finalPaceSnap = gpsSmoother.currentSnapshot(SystemClock.elapsedRealtime())
@@ -714,7 +921,7 @@ class PaceGuardRunService : Service(), SensorEventListener {
                 "=== SESSION END ===",
                 "durationSec=$durationSec totalDistM=${"%.2f".format(Locale.US, totalDist)} splits=${splits.size} avgHr=$avgHr maxHr=$maxHr avgCad=$avgCadence",
                 "gpsSummary raw(hw=$rawHwFixes,gms=$rawGmsFixes,lm=$rawLmFusedFixes,total=$rawFixesTotal) accepted=${finalPaceSnap.acceptedFixes} rejected=${finalPaceSnap.rejectedFixes}",
-                "sensorSummary hrEvents=$hrEventsCount stepEvents=$stepEventsCount alerts=${alertHistory.size}"
+                "sensorSummary hrEvents=$hrEventsCount measureHrEvents=$measureHrEventsCount stepDet=$stepEventsCount stepCnt=$stepCounterDelta alerts=${alertHistory.size}"
             )
         )
 
@@ -873,8 +1080,28 @@ class PaceGuardRunService : Service(), SensorEventListener {
                     if (hrEventsCount == 1) {
                         runLogRecorder.log("SENSOR_FIRST", "HR=$bpm bpm")
                     }
-                    latestHrBpm = bpm
+                    updateSensorHr(bpm, SystemClock.elapsedRealtime())
                 }
+            }
+            Sensor.TYPE_STEP_COUNTER -> {
+                val totalSteps = event.values.firstOrNull()?.toLong() ?: return
+                if (!stepCounterFirstLogged) {
+                    stepCounterFirstLogged = true
+                    runLogRecorder.log("SENSOR_FIRST", "STEP_COUNTER=$totalSteps")
+                }
+                val baseline = stepCounterBaseline
+                if (baseline == null || totalSteps < baseline) {
+                    stepCounterBaseline = totalSteps
+                    stepCounterDelta = 0L
+                } else {
+                    stepCounterDelta = totalSteps - baseline
+                }
+                val stepMs = if (event.timestamp > 0L) {
+                    event.timestamp / 1_000_000L
+                } else {
+                    SystemClock.elapsedRealtime()
+                }
+                cadenceEstimator.onCumulativeStepCount(stepMs, totalSteps)
             }
             Sensor.TYPE_STEP_DETECTOR -> {
                 stepEventsCount++
@@ -899,6 +1126,7 @@ class PaceGuardRunService : Service(), SensorEventListener {
         runCatching { locationManager.removeUpdates(lmFusedLocationListener) }
         runCatching { fusedLocationClient.removeLocationUpdates(locationCallback) }
         runCatching { sensorManager.unregisterListener(this) }
+        unregisterMeasureHr()
         runCatching {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()

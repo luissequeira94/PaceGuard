@@ -15,8 +15,8 @@ android {
         applicationId = "dev.paceguard.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
     }
 
     signingConfigs {
@@ -84,6 +84,8 @@ dependencies {
     debugImplementation(libs.androidx.wear.compose.ui.tooling)
     implementation(libs.androidx.wear.ongoing)
     implementation(libs.androidx.wear)
+    implementation(libs.androidx.health.services.client)
+    implementation(libs.guava.android)
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

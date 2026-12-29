@@ -96,6 +96,42 @@ function Resolve-AdbPath {
     return $null
 }
 
+function Show-PairingInstructions {
+    param(
+        [string]$WatchIp,
+        [string]$ConnectPort,
+        [string]$Reason,
+        [switch]$DebugBuildFlag
+    )
+
+    $debugArg = if ($DebugBuildFlag) { ' -DebugBuild' } else { '' }
+    $serial = "$WatchIp`:$ConnectPort"
+
+    Write-Host ""
+    Write-Host "=================================================================" -ForegroundColor Yellow
+    Write-Host "  WIRELESS ADB PAIRING REQUIRED" -ForegroundColor Yellow
+    Write-Host "=================================================================" -ForegroundColor Yellow
+    if (-not [string]::IsNullOrWhiteSpace($Reason)) {
+        Write-Host "Reason: $Reason" -ForegroundColor Yellow
+        Write-Host ""
+    }
+    Write-Host "To pair your Wear OS watch with this PC:" -ForegroundColor White
+    Write-Host "  1. On the watch, open Settings -> Developer options -> Wireless debugging." -ForegroundColor Gray
+    Write-Host "     Make sure it is turned ON and connected to the same Wi-Fi as this PC." -ForegroundColor Gray
+    Write-Host "  2. Note the main IP address & port shown on that screen (connect port)." -ForegroundColor Gray
+    Write-Host "  3. Tap 'Pair new device' to get the temporary pairing port and 6-digit code." -ForegroundColor Gray
+    Write-Host "     Keep that pairing dialog open on the watch until pairing finishes." -ForegroundColor Gray
+    Write-Host "  4. Re-run this script with -PairPort and -PairCode (APK is already built):" -ForegroundColor White
+    Write-Host ""
+    Write-Host "     .\deploy-wear.ps1 $serial -PairPort <PAIR_PORT> -PairCode <6_DIGIT_CODE> -SkipBuild$debugArg" -ForegroundColor Cyan
+    Write-Host ""
+    Write-Host "  Or pair manually first, then deploy:" -ForegroundColor White
+    Write-Host "     adb pair $WatchIp`:<PAIR_PORT> <6_DIGIT_CODE>" -ForegroundColor Cyan
+    Write-Host "     .\deploy-wear.ps1 $serial -SkipBuild$debugArg" -ForegroundColor Cyan
+    Write-Host "=================================================================" -ForegroundColor Yellow
+    Write-Host ""
+}
+
 $repoRoot = $PSScriptRoot
 $adb = Resolve-AdbPath -RepoRoot $repoRoot
 if (-not $adb) {
@@ -177,27 +213,70 @@ if (-not [string]::IsNullOrWhiteSpace($PairPort)) {
         $PairCode = (Read-Host "6-digit pairing code for $watchIp`:$PairPort").Trim()
     }
     Write-Host "Pairing with $watchIp`:$PairPort..." -ForegroundColor Cyan
-    & $adb pair "$watchIp`:$PairPort" $PairCode
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "adb pair failed (exit code $LASTEXITCODE)."
-        exit $LASTEXITCODE
+    $prevEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $pairOutput = & $adb pair "$watchIp`:$PairPort" $PairCode 2>&1
+        $pairExitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    $pairOutput | ForEach-Object { Write-Host $_ }
+    if ($pairExitCode -ne 0) {
+        Write-Host ""
+        Write-Host "Pairing failed (exit code $pairExitCode)." -ForegroundColor Red
+        Write-Host "Tip: Keep the 'Pair new device' dialog open on the watch while running adb pair," -ForegroundColor Yellow
+        Write-Host "and note that the pairing port & 6-digit code change each time you reopen that dialog." -ForegroundColor Yellow
+        exit $pairExitCode
     }
 }
 
 Write-Host "[2/4] Connecting to $serial..." -ForegroundColor Cyan
-$connectOutput = & $adb connect $serial 2>&1
-$connectOutput | ForEach-Object { Write-Host $_ }
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "adb connect failed (exit code $LASTEXITCODE)."
-    exit $LASTEXITCODE
+$prevEap = $ErrorActionPreference
+try {
+    $ErrorActionPreference = 'Continue'
+    $connectOutput = & $adb connect $serial 2>&1
+    $connectExitCode = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $prevEap
 }
+$connectLines = @($connectOutput | ForEach-Object { "$_" })
+$connectLines | ForEach-Object { Write-Host $_ }
+$connectText = ($connectLines -join "`n")
 
-$deviceLines = & $adb devices
-$isReady = $deviceLines | Where-Object { $_ -match "^$([regex]::Escape($serial))\s+device\b" }
-if (-not $isReady) {
+$deviceLines = @(& $adb devices | ForEach-Object { "$_" })
+$escapedSerial = [regex]::Escape($serial)
+$isReady = [bool]($deviceLines | Where-Object { $_ -match "^$escapedSerial\s+device\b" })
+$isUnauthorized = [bool]($deviceLines | Where-Object { $_ -match "^$escapedSerial\s+unauthorized\b" })
+$isOffline = [bool]($deviceLines | Where-Object { $_ -match "^$escapedSerial\s+offline\b" })
+
+if (-not $isReady -or $connectExitCode -ne 0) {
+    $reason = switch ($true) {
+        $isUnauthorized {
+            "Watch $serial is 'unauthorized' (pairing/authorization required)."
+            break
+        }
+        ($connectText -match 'failed to authenticate') {
+            "ADB authentication failed for $serial."
+            break
+        }
+        ($connectText -match 'connection refused|actively refused|10061|unable to connect|failed to connect|cannot connect') {
+            "Could not connect to $serial (watch may not be paired with this PC yet, or the Wireless debugging port changed)."
+            break
+        }
+        $isOffline {
+            "Watch $serial is 'offline' (stale or unpaired Wireless ADB session)."
+            break
+        }
+        default {
+            "Watch $serial is not in 'device' state (adb connect exit code $connectExitCode)."
+            break
+        }
+    }
+
     Write-Host "Current adb devices:" -ForegroundColor Yellow
     $deviceLines | ForEach-Object { Write-Host $_ }
-    Write-Error "Watch $serial is not in 'device' state. Check Developer Options -> Wireless debugging on the watch."
+    Show-PairingInstructions -WatchIp $watchIp -ConnectPort $connectPort -Reason $reason -DebugBuildFlag:$DebugBuild
     exit 1
 }
 
